@@ -1,0 +1,28 @@
+name: Build Shangri-Lab Modern (AU)
+
+on:
+  push:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+jobs:
+  build-macos-au:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Configure CMake
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64"
+
+      - name: Build AU Plugin
+        run: cmake --build build --config Release --target ShangriLabModern_AU --parallel
+
+      - name: Ad-Hoc Codesign AU
+        run: codesign --force --deep --sign - "build/ShangriLabModern_artefacts/Release/AU/Shangri-Lab Modern.component"
+
+      - name: Upload AU Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ShangriLabModern-AU
+          path: build/ShangriLabModern_artefacts/Release/AU/Shangri-Lab Modern.component
