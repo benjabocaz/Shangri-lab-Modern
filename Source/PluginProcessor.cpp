@@ -375,13 +375,18 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
 
     if (! enabled || depth <= 0.001f)
     {
-        microMotionFX.processBuffer (buffer, false, modeIdx, rateHz, depth);
+        microMotionFX.processBuffer (buffer, false, modeIdx, rateHz, depth, 1.0f);
         return;
     }
 
+    // Proteccion automatica PHASE SAFE cuando Micro-Motion y Mic 2 (MicroShift) estan activos a la vez
+    const bool phaseSafe   = loadParam (pPhaseAlign) >= 0.5f;
+    const bool mic2Active  = (loadParam (pRoomOn) >= 0.5f) && (loadParam (pMicGain[1]) > 0.01f);
+    const float fmScale    = (phaseSafe && mic2Active && ! wetSideOnly) ? 0.65f : 1.0f;
+
     if (! wetSideOnly)
     {
-        microMotionFX.processBuffer (buffer, true, modeIdx, rateHz, depth);
+        microMotionFX.processBuffer (buffer, true, modeIdx, rateHz, depth, fmScale);
         return;
     }
 
@@ -402,7 +407,7 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
         sR[i] = -side;
     }
 
-    microMotionFX.processBuffer (sideMotionScratch, true, modeIdx, rateHz, depth);
+    microMotionFX.processBuffer (sideMotionScratch, true, modeIdx, rateHz, depth, 1.0f);
 
     for (int i = 0; i < numSamples; ++i)
     {
