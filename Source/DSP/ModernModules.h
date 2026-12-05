@@ -497,19 +497,22 @@ public:
 
         const float gc = std::sqrt (g);
 
-        if (c == 0) // EP-1 Glue + Low Rec (LR2 a 210 Hz: todo el power EP-1 arriba + bajos intactos abajo)
+        ep1OutTrim = 1.0f;
+        if (c == 0) // EP-1 Glue + Low Rec (LR2 a 210 Hz: super-bandpass EP-1 arriba + bajos limpios abajo)
         {
             anyActive = true;
             useHeadAllPass = true;
             useLowRecSplit = true;
+            ep1OutTrim = 1.0f - 0.18f * gc;
             ep1MidFocus.setPeak  (1450.0f, 4.6f * gc, 0.78f);
             ep1PresFocus.setPeak (3400.0f, 2.8f * gc, 1.05f);
             ep1TapeLpf.setLowPass (juce::jmap (gc, 0.0f, 1.0f, 20500.0f, 9600.0f), 0.72f);
         }
-        else if (c == 1) // EP-1 Pure (0ms) — Bandpass real Echoplex donde los bajos casi se esfuman
+        else if (c == 1) // EP-1 Pure (0ms) — Super-bandpass Echoplex limpio donde los bajos casi se esfuman
         {
             anyActive = true;
             useHeadAllPass = true;
+            ep1OutTrim = 1.0f - 0.18f * gc;
             ep1Hpf.setHighPass    (juce::jmap (gc, 0.0f, 1.0f, 35.0f, 255.0f), 0.72f);
             ep1LowDip.setLowShelf (260.0f, -5.8f * gc);
             ep1MidFocus.setPeak   (1450.0f, 4.6f * gc, 0.78f);
@@ -551,7 +554,7 @@ public:
 
             const float apOut = ep1ApCoeff * out + apZ1[c];
             apZ1[c] = out - ep1ApCoeff * apOut;
-            return apOut;
+            return apOut * ep1OutTrim;
         }
 
         x = ep1Hpf.processSample        (ch, x);
@@ -568,7 +571,7 @@ public:
         }
 
         x = ep1LowRecover.processSample (ch, x);
-        return x;
+        return x * ep1OutTrim;
     }
 
 private:
@@ -576,6 +579,7 @@ private:
     int lastCircuit = -1;
     float lastGlue = -1.0f;
     float ep1ApCoeff = 0.0f;
+    float ep1OutTrim = 1.0f;
     bool anyActive = false;
     bool useHeadAllPass = false;
     bool useLowRecSplit = false;
@@ -610,10 +614,10 @@ public:
         const float gc = std::sqrt (g);
         float y = x;
 
-        if (circuit == 0 || circuit == 1) // Calidez valvular + compresion de cinta Echoplex EP-1 con mas color
+        if (circuit == 0 || circuit == 1) // Maestro EP-1 (6EU7 limpio, Drive = 0): cohesion microscopica sin saturar (<0.5% THD)
         {
-            const float pre   = 1.0f + gc * 3.10f;
-            const float bias  = 0.22f * gc;
+            const float pre   = 0.25f + gc * 0.20f;
+            const float bias  = 0.020f * gc;
             const float bTanh = AnalogDspFast::fastTanh (bias);
             const float slope = std::max (0.25f, 1.0f - bTanh * bTanh);
             y = (AnalogDspFast::fastTanh (x * pre + bias) - bTanh) / (pre * slope);
