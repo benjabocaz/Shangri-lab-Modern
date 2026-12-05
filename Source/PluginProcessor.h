@@ -98,6 +98,8 @@ private:
     std::atomic<float>* pRoomOn = nullptr;
     std::atomic<float>* pRoomDeMud = nullptr;
     std::atomic<float>* pMainStereo = nullptr;
+    std::atomic<float>* pMic2DimMode = nullptr;
+    std::atomic<float>* pFarShiftMode = nullptr;
     std::atomic<float>* pPairSpread = nullptr;
     std::atomic<float>* pRoomAirTail = nullptr;
 
