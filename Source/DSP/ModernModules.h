@@ -78,7 +78,7 @@ namespace AnalogDspFast
 }
 
 //==============================================================================
-// Filtro Biquad Estereo (con Band-Pass optimizado de 0 dB peak)
+// Filtro Biquad Estereo (con bypass rapido real y Band-Pass optimizado 0 dB)
 //==============================================================================
 class StereoBiquad
 {
@@ -426,10 +426,13 @@ private:
 };
 
 //==============================================================================
-// EP-1 GLUE & PREAMP (v1.2 — 100% en SERIE con All-Pass 950 Hz + LPF Cinta real)
-// - Curva Maestro Echoplex EP-1 con taper musical sqrt(g) (se siente claro desde 25%)
-// - Saturacion real calibrada a niveles de mezcla (-18 a -12 dBFS) con compensacion
-//   de ganancia exacta, corriendo a 2x HQ en MIXING y 1x en TRACKING 0ms
+// EP-1 GLUE & PREAMP (v1.3 — Autentico Bandpass Maestro Echoplex EP-1 + Low Rec LR2)
+// - EP-1 Pure (0ms): Bandpass real colorido donde los bajos casi se esfuman
+//   (-16 dB @ 140 Hz, -22 dB @ 100 Hz) y medios/presencia saltan al frente con
+//   cabezal de cinta (LPF hasta 9.6 kHz + All-Pass 950 Hz).
+// - EP-1 Glue + Low Rec: Crossover LR2 coherente en fase a 210 Hz: la banda alta
+//   recibe el MISMO caracter EP-1 potente y colorido mientras los graves (<210 Hz)
+//   vuelven limpios y solidos sin cancelaciones ni barro.
 //==============================================================================
 class EP1LinearStage
 {
@@ -438,6 +441,10 @@ public:
     {
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         const float fs = static_cast<float> (sr);
+
+        lowRecSplit.prepare (sr, 210.0f);
+        lowRecSubHpf.prepare (sr);
+        lowRecSubHpf.setHighPass (34.0f, 0.7071f);
 
         ep1Hpf.prepare (sr);
         ep1LowDip.prepare (sr);
@@ -456,6 +463,8 @@ public:
 
     void reset()
     {
+        lowRecSplit.reset();
+        lowRecSubHpf.reset();
         ep1Hpf.reset(); ep1LowDip.reset(); ep1LowRecover.reset();
         ep1MidFocus.reset(); ep1PresFocus.reset(); ep1TapeLpf.reset();
         apZ1.fill (0.0f);
@@ -478,6 +487,7 @@ public:
         ep1PresFocus.setBypass();
         ep1TapeLpf.setBypass();
         useHeadAllPass = false;
+        useLowRecSplit = false;
 
         if (g <= 0.003f)
         {
@@ -485,42 +495,38 @@ public:
             return;
         }
 
-        // Curva musical sqrt(g): a 25-45% ya ofrece el 50-67% del caracter focalizado
         const float gc = std::sqrt (g);
 
-        if (c == 0) // EP-1 Glue + Low Rec (100% en serie, cero desfase en 25-45%)
+        if (c == 0) // EP-1 Glue + Low Rec (LR2 a 210 Hz: todo el power EP-1 arriba + bajos intactos abajo)
         {
             anyActive = true;
             useHeadAllPass = true;
-            ep1Hpf.setHighPass        (juce::jmap (gc, 0.0f, 1.0f, 24.0f, 68.0f), 0.66f);
-            ep1LowDip.setLowShelf     (195.0f, -2.6f * gc);
-            ep1LowRecover.setLowShelf (148.0f,  2.8f * gc);
-            ep1MidFocus.setPeak       (1350.0f, 2.7f * gc, 0.82f);
-            ep1PresFocus.setPeak      (3550.0f, 1.6f * gc, 1.10f);
-            // LPF de cabezal de cinta real barriendo de 21 kHz a 13.5 kHz
-            ep1TapeLpf.setLowPass     (juce::jmap (gc, 0.0f, 1.0f, 20500.0f, 13500.0f), 0.68f);
+            useLowRecSplit = true;
+            ep1MidFocus.setPeak  (1450.0f, 4.6f * gc, 0.78f);
+            ep1PresFocus.setPeak (3400.0f, 2.8f * gc, 1.05f);
+            ep1TapeLpf.setLowPass (juce::jmap (gc, 0.0f, 1.0f, 20500.0f, 9600.0f), 0.72f);
         }
-        else if (c == 1) // EP-1 Pure (0ms) — filtro clasico Echoplex EP-1 en serie
+        else if (c == 1) // EP-1 Pure (0ms) — Bandpass real Echoplex donde los bajos casi se esfuman
         {
             anyActive = true;
             useHeadAllPass = true;
-            ep1Hpf.setHighPass    (juce::jmap (gc, 0.0f, 1.0f, 28.0f, 82.0f), 0.66f);
-            ep1LowDip.setLowShelf (195.0f, -3.2f * gc);
-            ep1MidFocus.setPeak   (1350.0f, 2.9f * gc, 0.82f);
-            ep1PresFocus.setPeak  (3550.0f, 1.8f * gc, 1.10f);
-            ep1TapeLpf.setLowPass (juce::jmap (gc, 0.0f, 1.0f, 20000.0f, 12800.0f), 0.68f);
+            ep1Hpf.setHighPass    (juce::jmap (gc, 0.0f, 1.0f, 35.0f, 255.0f), 0.72f);
+            ep1LowDip.setLowShelf (260.0f, -5.8f * gc);
+            ep1MidFocus.setPeak   (1450.0f, 4.6f * gc, 0.78f);
+            ep1PresFocus.setPeak  (3400.0f, 2.8f * gc, 1.05f);
+            ep1TapeLpf.setLowPass (juce::jmap (gc, 0.0f, 1.0f, 20500.0f, 9600.0f), 0.72f);
         }
-        else if (c == 2) // Modern Solid-State (punch discreto y claridad sutil)
+        else if (c == 2) // Modern Solid-State
         {
             anyActive = true;
             ep1LowRecover.setLowShelf (95.0f, 0.8f * gc);
-            ep1PresFocus.setPeak      (2900.0f, 0.9f * gc, 0.90f);
+            ep1PresFocus.setPeak      (2900.0f, 1.1f * gc, 0.90f);
         }
-        else // 3: Hi-Fi Tube (calidez sedosa arriba y abajo)
+        else // 3: Hi-Fi Tube
         {
             anyActive = true;
-            ep1LowRecover.setLowShelf (115.0f, 1.1f * gc);
-            ep1TapeLpf.setHighShelf   (10500.0f, 1.2f * gc);
+            ep1LowRecover.setLowShelf (115.0f, 1.2f * gc);
+            ep1TapeLpf.setHighShelf   (10500.0f, 1.4f * gc);
         }
     }
 
@@ -528,6 +534,25 @@ public:
     {
         if (! anyActive) return x;
         const auto c = static_cast<size_t> (ch & 1);
+
+        if (useLowRecSplit)
+        {
+            float lowPart = 0.0f, hiPart = 0.0f;
+            lowRecSplit.processSample (ch, x, lowPart, hiPart);
+
+            const float cleanLow = lowRecSubHpf.processSample (ch, lowPart);
+
+            hiPart = ep1MidFocus.processSample  (ch, hiPart);
+            hiPart = ep1PresFocus.processSample (ch, hiPart);
+            hiPart = ep1TapeLpf.processSample   (ch, hiPart);
+
+            // Recombinacion plana LR2: low - high
+            float out = cleanLow - hiPart;
+
+            const float apOut = ep1ApCoeff * out + apZ1[c];
+            apZ1[c] = out - ep1ApCoeff * apOut;
+            return apOut;
+        }
 
         x = ep1Hpf.processSample        (ch, x);
         x = ep1LowDip.processSample     (ch, x);
@@ -553,7 +578,10 @@ private:
     float ep1ApCoeff = 0.0f;
     bool anyActive = false;
     bool useHeadAllPass = false;
+    bool useLowRecSplit = false;
     std::array<float, 2> apZ1 { 0.0f, 0.0f };
+    LR2SplitStereo lowRecSplit;
+    StereoBiquad lowRecSubHpf;
     StereoBiquad ep1Hpf, ep1LowDip, ep1LowRecover, ep1MidFocus, ep1PresFocus, ep1TapeLpf;
 };
 
@@ -582,23 +610,23 @@ public:
         const float gc = std::sqrt (g);
         float y = x;
 
-        if (circuit == 0 || circuit == 1) // Calidez valvular + compresion de cinta Echoplex EP-1
+        if (circuit == 0 || circuit == 1) // Calidez valvular + compresion de cinta Echoplex EP-1 con mas color
         {
-            const float pre   = 1.0f + gc * 2.40f;
-            const float bias  = 0.16f * gc;
+            const float pre   = 1.0f + gc * 3.10f;
+            const float bias  = 0.22f * gc;
             const float bTanh = AnalogDspFast::fastTanh (bias);
             const float slope = std::max (0.25f, 1.0f - bTanh * bTanh);
             y = (AnalogDspFast::fastTanh (x * pre + bias) - bTanh) / (pre * slope);
         }
-        else if (circuit == 2) // Modern Solid-State (punch armonico impar limpio)
+        else if (circuit == 2) // Modern Solid-State
         {
-            const float pre = 1.0f + gc * 2.60f;
+            const float pre = 1.0f + gc * 2.65f;
             const float xIn = x * pre;
-            y = (xIn / std::sqrt (1.0f + 0.65f * xIn * xIn)) / pre;
+            y = (xIn / std::sqrt (1.0f + 0.68f * xIn * xIn)) / pre;
         }
-        else // 3: Hi-Fi Tube (armonicos pares ricos y sedosos)
+        else // 3: Hi-Fi Tube
         {
-            const float pre    = 1.0f + gc * 2.80f;
+            const float pre    = 1.0f + gc * 2.85f;
             const float bias1  = 0.24f * gc;
             const float b1Tanh = AnalogDspFast::fastTanh (bias1);
             const float s1     = std::max (0.25f, 1.0f - b1Tanh * b1Tanh);
@@ -626,10 +654,7 @@ private:
 };
 
 //==============================================================================
-// FreshAirExciterStage v1.2 (Estilo Fresh Air + Nuro Mid/High Air & Air Exciter)
-// 1) Mid Air (3.6 kHz) con nivelacion dinamica suave
-// 2) High Air (8.2 kHz+) estilo Dolby-A (compresion suave + shelf sedoso notorio)
-// 3) Air Exciter auto-adaptativo a nivel (crea armonicos pares reales desde -24 dBFS!)
+// FreshAirExciterStage (Estilo Fresh Air + Nuro Mid/High Air & Air Exciter)
 // Corre a 2x HQ en MIXING (cero aliasing) y a 1x en TRACKING 0ms
 //==============================================================================
 class FreshAirExciterStage
@@ -676,18 +701,14 @@ public:
         const float absX = std::abs (x);
         refEnv[c] += ((absX > refEnv[c]) ? refAtkCoeff : refRelCoeff) * (absX - refEnv[c]);
 
-        // 1. Mid Air (3.6 kHz presencia clara y sedosa)
         const float midAir = midAirBp.processSample (ch, x);
 
-        // 2. High Air (8.2 kHz+ estilo Dolby-A / Fresh Air: levanta brillo suave y doma picos)
         const float rawHiAir = highAirHp.processSample (ch, x);
         const float absHi = std::abs (rawHiAir);
         hiAirEnv[c] += ((absHi > hiAirEnv[c]) ? airAtkCoeff : airRelCoeff) * (absHi - hiAirEnv[c]);
-        // Nivelacion suave del aire agudo (da densidad pop sedosa sin volverse hiriente)
         const float hiCompGain = 1.18f / (1.0f + hiAirEnv[c] * 3.2f);
         const float highAir = rawHiAir * hiCompGain;
 
-        // 3. Air Exciter auto-nivelado: crea armonicos pares ricos incluso en senales a -22 dBFS
         const float feed = harmFeedHp.processSample (ch, x);
         const float normScale = std::clamp (0.28f / (refEnv[c] + 0.045f), 1.0f, 5.2f);
         const float driven = feed * normScale * (1.25f + a * 0.95f);
@@ -698,13 +719,11 @@ public:
         const float rawHarm = (AnalogDspFast::fastTanh (driven + bias) - bTanh - driven * slope) / normScale;
         const float cleanHarm = harmOutHp.processSample (ch, rawHarm);
 
-        // 4. Controlador de sibilancia enfocado solo en 7.2 kHz (techo maximo 32% para no apagar el aire)
         const float sibSig = std::abs (sibGuardBp.processSample (ch, x));
         sibEnv[c] += ((sibSig > sibEnv[c]) ? sibAtkCoeff : sibRelCoeff) * (sibSig - sibEnv[c]);
         const float sibOver = std::max (0.0f, sibEnv[c] - (0.018f + refEnv[c] * 0.22f));
         const float sibDuck = std::clamp (1.0f / (1.0f + sibOver * 11.0f), 0.68f, 1.0f);
 
-        // Suma pronunciada, sedosa y con caracter real al exprimir la perilla AIR (hasta +8/+10 dB arriba)
         const float airCurve = 0.65f * a + 0.35f * a * a;
         const float midAdd   = midAir    * (airCurve * 0.68f) * (0.78f + 0.22f * sibDuck);
         const float highAdd  = highAir   * (airCurve * 1.95f) * sibDuck;
@@ -1047,9 +1066,7 @@ private:
 };
 
 //==============================================================================
-// ModernSurgicalEQ (4 EQs 10/10 a 1x — cero aliasing, cero saturacion oculta)
-// 0: Modern Surgical (Pro) | 1: Modern Mastering (Baxandall)
-// 2: Pop Air EQ (Pultec/Maag) | 3: SSL Clean (Q Proporcional)
+// ModernSurgicalEQ (4 EQs a 1x — cero aliasing, cero saturacion oculta)
 //==============================================================================
 class ModernSurgicalEQ
 {
@@ -1091,19 +1108,19 @@ public:
         else
             hpf.setBypass();
 
-        if (model == 0) // Modern Surgical (Pro) — clinico y preciso
+        if (model == 0)
         {
             low.setLowShelf  (fLow,  lowDb,  0.7071f);
             mid.setBell      (fMid,  midDb,  1.60f);
             high.setHighShelf(fHigh, highDb, 0.7071f);
         }
-        else if (model == 1) // Modern Mastering (Baxandall) — curvas anchas sedosas
+        else if (model == 1)
         {
             low.setLowShelf  (fLow,  lowDb,  0.48f);
             mid.setBell      (fMid,  midDb,  0.58f);
             high.setHighShelf(fHigh, highDb, 0.48f);
         }
-        else if (model == 2) // Pop Air EQ (Pultec/Maag moderno: limpia barro al subir Low + Air Shelf)
+        else if (model == 2)
         {
             low.setLowShelf  (fLow * 0.92f, lowDb * 1.08f, 0.60f);
             if (lowDb > 0.25f)
@@ -1111,7 +1128,7 @@ public:
             mid.setBell      (fMid, midDb, 0.92f);
             high.setHighShelf(fHigh * 0.85f, highDb * 1.12f, 0.52f);
         }
-        else // 3: SSL Clean (Q Proporcional clasico de consola)
+        else
         {
             const float lowQ  = 0.72f + std::abs (lowDb)  * 0.045f;
             const float midQ  = 0.65f + std::abs (midDb)  * 0.160f;
@@ -1137,10 +1154,11 @@ private:
 };
 
 //==============================================================================
-// ModernDynamicsStage (Siempre a 1x — Soft Knee 6 dB + SC FILTER en OTT/Multi)
+// ModernDynamicsStage v1.3 (Siempre a 1x — Detector Hibrido RMS+Pico + Auto-Gain)
 // 0: OTT (3-Band Up/Down) | 1: Multipressor (3-Band Clean) | 2: Modern VCA (SSL Bus)
-// - SC FILTER ON en OTT/Multipressor: protege graves (<180 Hz) sin upward
-//   (enfoque vocal/guitarras). OFF: 3 bandas a full (bajos/bombos/baterias).
+// - Auto-Gain Inteligente RMS: iguala automaticamente el nivel de salida al nivel
+//   previo al compresor (+0.4 dB presente) sin importar el Threshold ni el nivel
+//   de entrada (-24 a -6 dBFS). Cero caidas de volumen!
 //==============================================================================
 class ModernDynamicsStage
 {
@@ -1154,7 +1172,6 @@ public:
         scHpf.prepare (sr);
         scHpf.setHighPass (110.0f, 0.7071f);
 
-        // Constantes suaves en agudos (98 ms release) para cero estruje raro en las "S"
         static constexpr std::array<float, 3> atkMs { 14.0f, 8.0f, 5.2f };
         static constexpr std::array<float, 3> relMs { 160.0f, 105.0f, 98.0f };
         for (size_t b = 0; b < 3; ++b)
@@ -1162,6 +1179,10 @@ public:
             bandAtk[b] = std::exp (-1.0f / (0.001f * atkMs[b] * fs));
             bandRel[b] = std::exp (-1.0f / (0.001f * relMs[b] * fs));
         }
+
+        bandRmsCoeff = 1.0f - std::exp (-1.0f / (0.035f * fs));
+        agcRmsCoeff  = 1.0f - std::exp (-1.0f / (0.180f * fs));
+        agcSmCoeff   = 1.0f - std::exp (-1.0f / (0.220f * fs));
 
         vcaAtk = std::exp (-1.0f / (0.008f * fs));
         vcaRel = std::exp (-1.0f / (0.095f * fs));
@@ -1176,7 +1197,13 @@ public:
         xover.reset();
         scHpf.reset();
         for (size_t b = 0; b < 3; ++b)
+        {
             bandEnv[b].fill (0.0f);
+            bandRmsSq[b].fill (0.0f);
+        }
+        preRmsSq = 0.0f;
+        postRmsSq = 0.0f;
+        autoTrimDb = 0.0f;
         vcaEnv.fill (0.0f);
         parEnv = 0.0f;
         gainReductionDb.store (0.0f);
@@ -1184,7 +1211,14 @@ public:
 
     void configure (int compType, float thresholdDb, bool useScFilter, bool linkStereo)
     {
-        model = std::clamp (compType, 0, 2);
+        const int nextModel = std::clamp (compType, 0, 2);
+        if (nextModel != model)
+        {
+            preRmsSq = 0.0f;
+            postRmsSq = 0.0f;
+            autoTrimDb = 0.0f;
+        }
+        model = nextModel;
         threshDb = std::clamp (thresholdDb, -40.0f, 0.0f);
         scFilterOn = useScFilter;
         stereoLinked = linkStereo;
@@ -1206,9 +1240,8 @@ public:
         std::array<float, 3> bL { lowL, midL, hiL };
         std::array<float, 3> bR { lowR, midR, hiR };
 
-        // Umbrales equilibrados para que la banda aguda no se aplaste primero
-        static constexpr std::array<float, 3> bandTrimDb    {  0.0f, -1.0f, -1.5f };
-        static constexpr std::array<float, 3> maxUpBoostDb  {  6.5f,  7.5f,  4.8f };
+        static constexpr std::array<float, 3> bandTrimDb   {  0.0f, -1.0f, -1.5f };
+        static constexpr std::array<float, 3> maxUpBoostDb {  6.5f,  7.5f,  5.2f };
         const bool isOtt = (model == 0);
         constexpr float kneeDb = 6.0f;
 
@@ -1218,14 +1251,13 @@ public:
         {
             const bool lowVocalFocus = (b == 0 && scFilterOn);
             const float downThresh = threshDb + bandTrimDb[b] + (lowVocalFocus ? 4.0f : 0.0f);
-            const float upThresh   = downThresh - 16.0f;
+            const float upThresh   = downThresh - 10.0f; // mas cercano para que el upward OTT realmente levante cuerpo
 
             auto computeGainDb = [&] (float level) noexcept -> float
             {
                 const float db = AnalogDspFast::fastGainToDb (level + 1.0e-6f);
                 float gainDeltaDb = 0.0f;
 
-                // Compresion hacia abajo con rodilla suave de 6 dB
                 const float diff = db - downThresh;
                 float over = 0.0f;
                 if (2.0f * diff >= -kneeDb)
@@ -1237,36 +1269,42 @@ public:
                 }
                 if (over > 0.0f)
                 {
-                    const float downRatio = isOtt ? (lowVocalFocus ? 3.0f : 5.5f) : (lowVocalFocus ? 2.2f : 3.0f);
+                    const float downRatio = isOtt ? (lowVocalFocus ? 2.8f : 4.5f) : (lowVocalFocus ? 2.0f : 2.8f);
                     gainDeltaDb -= over * (1.0f - 1.0f / downRatio);
                 }
 
-                // Compresion hacia arriba (solo en OTT; desactivada en graves cuando SC FILTER esta ON!)
                 if (isOtt && ! lowVocalFocus && db < upThresh && db > -56.0f)
                 {
                     const float under = upThresh - db;
                     const float noiseGate = std::clamp ((db + 56.0f) / 10.0f, 0.0f, 1.0f);
-                    const float upBoost = std::min (under * 0.36f, maxUpBoostDb[b]) * noiseGate;
+                    const float upBoost = std::min (under * 0.42f, maxUpBoostDb[b]) * noiseGate;
                     gainDeltaDb += upBoost;
                 }
 
-                // Makeup suave (reducido en graves si SC FILTER protege voces/guitarras)
+                // Auto-makeup base proporcional al threshold (ajustado luego por el igualador RMS)
                 float makeup = isOtt
-                    ? std::clamp ((-downThresh - 12.0f) * 0.15f, 0.0f, 4.2f)
-                    : std::clamp ((-downThresh - 10.0f) * 0.20f, 0.0f, 5.0f);
-                if (lowVocalFocus) makeup *= 0.25f;
+                    ? std::clamp ((-downThresh - 8.0f) * 0.38f, 0.0f, 10.0f)
+                    : std::clamp ((-downThresh - 8.0f) * 0.32f, 0.0f,  8.5f);
+                if (lowVocalFocus) makeup *= 0.60f;
 
                 return gainDeltaDb + makeup;
             };
 
             if (stereoLinked)
             {
-                const float det = std::max (std::abs (bL[b]), std::abs (bR[b]));
-                const float coeff = (det > bandEnv[b][0]) ? bandAtk[b] : bandRel[b];
-                bandEnv[b][0] = coeff * bandEnv[b][0] + (1.0f - coeff) * det;
+                const float detPk = std::max (std::abs (bL[b]), std::abs (bR[b]));
+                const float coeff = (detPk > bandEnv[b][0]) ? bandAtk[b] : bandRel[b];
+                bandEnv[b][0] = coeff * bandEnv[b][0] + (1.0f - coeff) * detPk;
                 bandEnv[b][1] = bandEnv[b][0];
 
-                const float gDb = computeGainDb (bandEnv[b][0]);
+                const float sq = 0.5f * (bL[b] * bL[b] + bR[b] * bR[b]);
+                bandRmsSq[b][0] += bandRmsCoeff * (sq - bandRmsSq[b][0]);
+                bandRmsSq[b][1]  = bandRmsSq[b][0];
+
+                // Detector hibrido: 55% RMS + 45% Pico (no se deja enganar por transientes sueltos)
+                const float detHybrid = 0.55f * std::sqrt (std::max (0.0f, bandRmsSq[b][0])) + 0.45f * bandEnv[b][0];
+
+                const float gDb  = computeGainDb (detHybrid);
                 const float gLin = AnalogDspFast::fastDbToGain (gDb);
                 bL[b] *= gLin;
                 bR[b] *= gLin;
@@ -1274,15 +1312,21 @@ public:
             }
             else
             {
-                const float detL = std::abs (bL[b]);
-                const float detR = std::abs (bR[b]);
-                const float cL = (detL > bandEnv[b][0]) ? bandAtk[b] : bandRel[b];
-                const float cR = (detR > bandEnv[b][1]) ? bandAtk[b] : bandRel[b];
-                bandEnv[b][0] = cL * bandEnv[b][0] + (1.0f - cL) * detL;
-                bandEnv[b][1] = cR * bandEnv[b][1] + (1.0f - cR) * detR;
+                const float detPkL = std::abs (bL[b]);
+                const float detPkR = std::abs (bR[b]);
+                const float cL = (detPkL > bandEnv[b][0]) ? bandAtk[b] : bandRel[b];
+                const float cR = (detPkR > bandEnv[b][1]) ? bandAtk[b] : bandRel[b];
+                bandEnv[b][0] = cL * bandEnv[b][0] + (1.0f - cL) * detPkL;
+                bandEnv[b][1] = cR * bandEnv[b][1] + (1.0f - cR) * detPkR;
 
-                const float gDbL = computeGainDb (bandEnv[b][0]);
-                const float gDbR = computeGainDb (bandEnv[b][1]);
+                bandRmsSq[b][0] += bandRmsCoeff * (bL[b] * bL[b] - bandRmsSq[b][0]);
+                bandRmsSq[b][1] += bandRmsCoeff * (bR[b] * bR[b] - bandRmsSq[b][1]);
+
+                const float detHybL = 0.55f * std::sqrt (std::max (0.0f, bandRmsSq[b][0])) + 0.45f * bandEnv[b][0];
+                const float detHybR = 0.55f * std::sqrt (std::max (0.0f, bandRmsSq[b][1])) + 0.45f * bandEnv[b][1];
+
+                const float gDbL = computeGainDb (detHybL);
+                const float gDbR = computeGainDb (detHybR);
                 bL[b] *= AnalogDspFast::fastDbToGain (gDbL);
                 bR[b] *= AnalogDspFast::fastDbToGain (gDbR);
                 const float gr = std::max (-gDbL, -gDbR);
@@ -1290,8 +1334,27 @@ public:
             }
         }
 
-        const float compL = bL[0] - bL[1] + bL[2];
-        const float compR = bR[0] - bR[1] + bR[2];
+        float compL = bL[0] - bL[1] + bL[2];
+        float compR = bR[0] - bR[1] + bR[2];
+
+        // Igualador dinamico RMS (mantiene el volumen resultante parejo o +0.4 dB vs entrada!)
+        const float inEnergy   = 0.5f * (inL * inL + inR * inR);
+        const float postEnergy = 0.5f * (compL * compL + compR * compR);
+        preRmsSq  += agcRmsCoeff * (inEnergy   - preRmsSq);
+        postRmsSq += agcRmsCoeff * (postEnergy - postRmsSq);
+
+        const float preRms = std::sqrt (std::max (0.0f, preRmsSq));
+        if (preRms > 0.0063f) // Solo ajusta con senal activa > -44 dBFS (nunca bombea silencios)
+        {
+            const float postRms  = std::sqrt (std::max (0.0f, postRmsSq));
+            const float ratioDb  = AnalogDspFast::fastGainToDb ((preRms + 1.0e-6f) / (postRms + 1.0e-6f)) + 0.4f;
+            const float wantTrim = std::clamp (ratioDb, -2.5f, 12.5f);
+            autoTrimDb += agcSmCoeff * (wantTrim - autoTrimDb);
+        }
+
+        const float trimLin = AnalogDspFast::fastDbToGain (autoTrimDb);
+        compL *= trimLin;
+        compR *= trimLin;
 
         const float dryMix = 1.0f - wetMix;
         inL = inL * dryMix + compL * wetMix;
@@ -1329,7 +1392,7 @@ private:
 
         constexpr float ratio = 4.0f;
         constexpr float kneeDb = 5.0f;
-        const float makeupLin = AnalogDspFast::fastDbToGain (std::clamp ((-threshDb - 10.0f) * 0.30f, 0.0f, 8.5f));
+        const float makeupLin = AnalogDspFast::fastDbToGain (std::clamp ((-threshDb - 10.0f) * 0.34f, 0.0f, 9.5f));
 
         auto calcGr = [&] (int ch, float level) noexcept -> float
         {
@@ -1383,6 +1446,10 @@ private:
     StereoBiquad scHpf;
     std::array<float, 3> bandAtk {}, bandRel {};
     std::array<std::array<float, 2>, 3> bandEnv {};
+    std::array<std::array<float, 2>, 3> bandRmsSq {};
+    float bandRmsCoeff = 0.001f, agcRmsCoeff = 0.0002f, agcSmCoeff = 0.0001f;
+    float preRmsSq = 0.0f, postRmsSq = 0.0f, autoTrimDb = 0.0f;
+
     float vcaAtk = 0.98f, vcaRel = 0.999f;
     std::array<float, 2> vcaEnv { 0.0f, 0.0f };
     float parAtk = 0.95f, parRel = 0.998f, parEnv = 0.0f;
@@ -1390,10 +1457,7 @@ private:
 };
 
 //==============================================================================
-// ModernConsoleChain (Arquitectura 2x Inteligente — Ultra bajo CPU):
-// - Filtros lineales (EP-1 curva, EQ 4 bandas, OTT/Multipressor/VCA): siempre 1x
-// - Saturaciones no lineales (EP-1 sat + Fresh Air exciter): 2x HQ en MIXING,
-//   1x en TRACKING 0ms. Cero aliasing, fase intacta y ~75% menos CPU.
+// ModernConsoleChain (Arquitectura 2x Inteligente — Ultra bajo CPU)
 //==============================================================================
 class ModernConsoleChain
 {
@@ -1470,7 +1534,7 @@ public:
     struct ChainSettings
     {
         bool hqOversampling = true;
-        int routingOrder = 0; // 0: EQ -> Comp, 1: Comp -> EQ
+        int routingOrder = 0;
         bool eqOn = true;
         bool compOn = true;
         float compMix = 1.0f;
