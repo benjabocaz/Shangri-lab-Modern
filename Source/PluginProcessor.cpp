@@ -41,6 +41,7 @@ ShangriLabModernProcessor::ShangriLabModernProcessor()
     }
 
     pChamberOn       = apvts.getRawParameterValue ("chamberOn");
+    pDelaySync       = apvts.getRawParameterValue ("delaySync");
     pChamberType     = apvts.getRawParameterValue ("chamberType");
     pChamberMix      = apvts.getRawParameterValue ("chamberMix");
     pChamberDecay    = apvts.getRawParameterValue ("chamberDecay");
@@ -89,9 +90,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseAlign", "Phase Safe Auto-Align", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseInvert", "Polarity Invert", false));
-    p.push_back (std::make_unique<juce::AudioParameterBool> ("hqMode", "Mixing 4x HQ (OFF = Tracking 0ms)", true));
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("hqMode", "Mixing 2x HQ (OFF = Tracking 0ms)", true));
 
-    // Micro-Motion (MondoMod con PRE / POST / WET)
+    // Micro-Motion v1.1 (0: Vocal Drift, 1: Wide Micro-Pan, 2: Orbit AM+FM)
     p.push_back (std::make_unique<juce::AudioParameterBool> ("motionOn", "Micro-Motion ON", false));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "motionRouting", "Motion Routing", juce::StringArray {
@@ -99,7 +100,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "motionMode", "Motion Mode", juce::StringArray {
-            "Vocal Drift", "Wide Orbit", "Subtle AM+FM"
+            "Vocal Drift", "Wide Micro-Pan", "Orbit AM+FM"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> (
         "motionRate", "Motion Rate (Hz)",
@@ -125,7 +126,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "walls", "Acoustics", juce::StringArray { "Tight / Controlled", "Bright / Open" }, 1));
 
-    // EP-1 Glue & Preamp
+    // EP-1 Glue & Preamp (100% en serie)
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "preampCircuit", "EP-1 Glue & Preamp", juce::StringArray {
             "EP-1 Glue + Low Rec", "EP-1 Pure (0ms)", "Modern Solid-State", "Hi-Fi Tube"
@@ -149,15 +150,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Y", "Far R Stand Y",  0.0f, 1.0f,  0.78f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Gain", "Far R Level", 0.0f, 1.5f,  0.00f));
 
-    // Modern Delay & Chamber
+    // Modern Delay & Chamber (con boton SYNC real)
     p.push_back (std::make_unique<juce::AudioParameterBool> ("chamberOn", "Delay / Chamber Power", true));
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("delaySync", "Delay BPM Sync", true));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "chamberType", "Delay / Chamber", juce::StringArray {
             "Digital Delay Sync", "Ping-Pong Clean", "Modern Plate", "Glass Hall", "Custom WAV IR"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberMix", "Send", 0.0f, 1.0f, 0.18f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberDecay", "Decay / FB", 0.15f, 1.0f, 0.55f));
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberPreDelay", "Time / Pre (ms)", 0.0f, 600.0f, 250.0f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberPreDelay", "Time / Pre (ms)", 0.0f, 600.0f, 350.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberWidth", "Width", 0.0f, 1.5f, 1.0f));
 
     // Modern Surgical EQ (5 Perillas: HPF, LOW, MID, HIGH, AIR)
@@ -187,7 +189,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("compThresh", "Threshold (dB)", -40.0f, 0.0f, -16.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("compMix", "Comp Mix", 0.0f, 1.0f, 0.35f));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("compScLink", "SC Stereo Link", true));
-    p.push_back (std::make_unique<juce::AudioParameterBool> ("compScFilter", "SC HPF Filter", false));
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("compScFilter", "SC Low Protect / HPF", false));
 
     p.push_back (std::make_unique<juce::AudioParameterBool> ("parCompOn", "Parallel Punch ON", false));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("parCompAmt", "Parallel Blend", 0.0f, 1.0f, 0.35f));
@@ -248,14 +250,21 @@ bool ShangriLabModernProcessor::isBusesLayoutSupported (const BusesLayout& layou
 
 void ShangriLabModernProcessor::updateFiltersAndChain (bool force)
 {
-    const int srcIdx   = static_cast<int> (loadParam (pSource));
-    const int monIdx   = static_cast<int> (loadParam (pMonitorType));
-    const float drvAmt = loadParam (pGlueDrive);
+    const int srcIdx      = static_cast<int> (loadParam (pSource));
+    const int monIdx      = static_cast<int> (loadParam (pMonitorType));
+    const int preampCirc  = static_cast<int> (loadParam (pPreampCircuit));
+    const float drvAmt    = loadParam (pGlueDrive);
 
     const float mic1X = loadParam (pMicX[0]);
     const float mic1Y = loadParam (pMicY[0]);
     const float offAxisAngle = std::atan2 (std::abs (mic1X), 0.25f + mic1Y);
     const float offAxisNorm  = std::clamp (offAxisAngle / (juce::MathConstants<float>::pi * 0.42f), 0.0f, 1.0f);
+
+    if (force || preampCirc != lastPreampCircuit || std::abs (drvAmt - lastDrvAmt) > 0.002f)
+    {
+        consoleChain.updatePreamp (preampCirc, drvAmt);
+        lastPreampCircuit = preampCirc;
+    }
 
     if (force || srcIdx != lastSrcIdx || monIdx != lastMonIdx
         || std::abs (drvAmt - lastDrvAmt) > 0.002f || std::abs (offAxisNorm - lastOffAxis) > 0.01f)
@@ -379,10 +388,10 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
         return;
     }
 
-    // Proteccion automatica PHASE SAFE cuando Micro-Motion y Mic 2 (MicroShift) estan activos a la vez
-    const bool phaseSafe   = loadParam (pPhaseAlign) >= 0.5f;
-    const bool mic2Active  = (loadParam (pRoomOn) >= 0.5f) && (loadParam (pMicGain[1]) > 0.01f);
-    const float fmScale    = (phaseSafe && mic2Active && ! wetSideOnly) ? 0.65f : 1.0f;
+    // Proteccion automatica PHASE SAFE cuando Orbit AM+FM y Mic 2 (MicroShift) estan activos a la vez
+    const bool phaseSafe  = loadParam (pPhaseAlign) >= 0.5f;
+    const bool mic2Active = (loadParam (pRoomOn) >= 0.5f) && (loadParam (pMicGain[1]) > 0.01f);
+    const float fmScale   = (phaseSafe && mic2Active && ! wetSideOnly) ? 0.65f : 1.0f;
 
     if (! wetSideOnly)
     {
@@ -390,7 +399,6 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
         return;
     }
 
-    // Modo WET ONLY: mantiene el centro (Mid) 100% clavado y modula solo el Side estereo
     const int numSamples = buffer.getNumSamples();
     if (sideMotionScratch.getNumChannels() < 2 || sideMotionScratch.getNumSamples() < numSamples)
         sideMotionScratch.setSize (2, numSamples, false, false, true);
@@ -423,6 +431,7 @@ void ShangriLabModernProcessor::processDelayChamberStage (const juce::AudioBuffe
                                                           float extraPreDelayMs)
 {
     const bool enabled  = loadParam (pChamberOn) >= 0.5f;
+    const bool syncOn   = loadParam (pDelaySync) >= 0.5f;
     const int chType    = static_cast<int> (loadParam (pChamberType));
     const float chMix   = loadParam (pChamberMix);
     const float chDec   = loadParam (pChamberDecay);
@@ -431,7 +440,7 @@ void ShangriLabModernProcessor::processDelayChamberStage (const juce::AudioBuffe
 
     acousticEngine.processDelayAndChamber (feedBuffer, outputBuffer, chamberScratch,
                                            enabled, chType, chMix, chDec, chPre, chWid,
-                                           hostBpm, extraPreDelayMs);
+                                           syncOn, hostBpm, extraPreDelayMs);
 }
 
 void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -455,7 +464,6 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         setLatencySamples (hqMode ? consoleChain.getOversampledLatencySamples() : 0);
     }
 
-    // Lectura segura de BPM desde Logic Pro para Digital Delay Sync y Ping-Pong Clean
     double hostBpm = 120.0;
     if (auto* ph = getPlayHead())
     {
@@ -475,7 +483,7 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         const int order         = static_cast<int> (loadParam (pChainOrder));
         const bool roomOn       = loadParam (pRoomOn) >= 0.5f;
         const bool phaseOk      = loadParam (pPhaseAlign) >= 0.5f;
-        const int motionRoute   = static_cast<int> (loadParam (pMotionRouting)); // 0: Pre, 1: Post, 2: Wet Only
+        const int motionRoute   = static_cast<int> (loadParam (pMotionRouting));
         const std::uint8_t mask = soloMask.load (std::memory_order_relaxed);
 
         const bool chamberActive = (loadParam (pChamberOn) >= 0.5f)
@@ -570,7 +578,6 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     smoothedOutGain.setTargetValue (targetOutGain);
     smoothedOutGain.applyGain (buffer, numSamples);
 
-    // Techo de seguridad suave en el Master (100% transparente bajo -1.0 dBFS, ceiling en -0.3 dBFS)
     constexpr float softThresh  = 0.89125f;
     constexpr float softCeiling = 0.96605f;
     constexpr float softHead    = softCeiling - softThresh;
