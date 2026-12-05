@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include <array>
 #include <cstdint>
+#include <map>
 
 //==============================================================================
 // Cache compartido de imagenes en RAM (1 sola copia para todas las instancias)
@@ -19,7 +20,8 @@ struct SharedModernAssets
 };
 
 //==============================================================================
-// LookAndFeel Titanio / Aluminio Cepillado Hi-Fi (Perillas Mecanizadas Vectoriales)
+// LookAndFeel Titanio / Aluminio Cepillado Hi-Fi
+// Perillas torneadas con reflejo metalico conico pre-renderizadas en cache 2x
 //==============================================================================
 class ModernTitaniumLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -40,6 +42,10 @@ public:
 
     void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
                            bool isHighlighted, bool isDown) override;
+
+private:
+    const juce::Image& getOrCreateKnobCapCache (int diameterPx);
+    std::map<int, juce::Image> knobCapCache;
 };
 
 class UserComboBox : public juce::ComboBox
@@ -123,6 +129,11 @@ private:
         }
     };
 
+    inline float loadP (const std::atomic<float>* ptr) const noexcept
+    {
+        return ptr != nullptr ? ptr->load (std::memory_order_relaxed) : 0.0f;
+    }
+
     void timerCallback() override;
     VisualSnapshot captureSnapshot() const;
     void beginDragGesture (int standIdx);
@@ -140,7 +151,18 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     juce::SharedResourcePointer<SharedModernAssets> assets;
 
-    // Cache del fondo de sala en Retina 2x (ahorro de GPU)
+    // Punteros cacheados (cero busquedas de strings en timerCallback/paint!)
+    std::atomic<float>* pRoomOn = nullptr;
+    std::atomic<float>* pPhaseAlign = nullptr;
+    std::atomic<float>* pMainStereo = nullptr;
+    std::atomic<float>* pMode = nullptr;
+    std::atomic<float>* pRoom = nullptr;
+    std::atomic<float>* pWalls = nullptr;
+    std::atomic<float>* pSource = nullptr;
+    std::atomic<float>* pMonitorType = nullptr;
+    std::atomic<float>* pPairSpread = nullptr;
+    std::array<std::atomic<float>*, 4> pMicX {}, pMicY {}, pMicGain {};
+
     juce::Image cachedRoomBg;
     int cachedRoomIdx = -1;
     int cachedBgW = 0;
@@ -179,7 +201,7 @@ private:
     void updateSelectedStandButtonsUI (int selIdx);
     void updateHqModeButtonText();
     void updateModeVisuals (int modeIdx);
-    void updateRightRackLabels (int chamberIdx);
+    void updateRightRackLabels (int chamberIdx, bool syncOn);
     void endLinkedFarGesture();
     void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text, bool onLightPanel = true);
     void setupStandKnob (juce::Slider& slider, juce::TextButton& selectBtn, const juce::String& text, int standIdx);
@@ -191,7 +213,11 @@ private:
     ModernVuMeter vuMeter;
     Modern4MicStagePad roomPad;
 
-    // Cache pre-renderizado del fondo estatico completo en Retina 2x
+    // Punteros cacheados en el editor (cero busquedas de strings en timerCallback)
+    std::atomic<float>* pMode = nullptr;
+    std::atomic<float>* pChamberType = nullptr;
+    std::atomic<float>* pDelaySync = nullptr;
+
     juce::Image cachedBgImage;
     bool cachedBgExpanded = false;
     int cachedBgW = 0;
@@ -206,6 +232,7 @@ private:
     int linkedFarPartnerIdx = -1;
     int lastModeIdx = -1;
     int lastChamberTypeIdx = -1;
+    bool lastDelaySyncState = true;
     bool lastHqBtnState = true;
     juce::String lastIrName;
 
@@ -214,7 +241,7 @@ private:
     juce::ToggleButton snapCenterBtn { "SNAP CENTER" };
     juce::ToggleButton link34Btn     { "LINK 3+4" };
     juce::TextButton centerSelBtn    { "CENTER MIC" };
-    juce::ToggleButton hqModeBtn     { "MIXING 4x HQ" };
+    juce::ToggleButton hqModeBtn     { "MIXING 2x HQ" };
     juce::TextButton tipsBtn         { "i TIPS" };
     juce::TextButton expandStageBtn  { "EXPAND STAGE" };
 
@@ -227,6 +254,7 @@ private:
     juce::ToggleButton roomDeMudBtn  { "DE-MUD" };
     juce::ToggleButton mainStereoBtn { "CLOSE STEREO" };
     juce::ToggleButton roomOnBtn     { "STAGE ON" };
+    juce::ToggleButton delaySyncBtn  { "SYNC" };
     juce::ToggleButton chamberOnBtn  { "ON" };
     juce::ToggleButton eqOnBtn       { "EQ ON" };
     juce::ToggleButton compOnBtn     { "COMP ON" };
@@ -260,7 +288,7 @@ private:
     using ComboAtt  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
-    std::unique_ptr<ButtonAtt> phaseAlignAtt, phaseInvAtt, hqModeAtt, motionOnAtt, roomDeMudAtt, mainStereoAtt, roomOnAtt, chamberOnAtt;
+    std::unique_ptr<ButtonAtt> phaseAlignAtt, phaseInvAtt, hqModeAtt, motionOnAtt, roomDeMudAtt, mainStereoAtt, roomOnAtt, delaySyncAtt, chamberOnAtt;
     std::unique_ptr<ButtonAtt> eqOnAtt, compOnAtt, compScLinkAtt, compScFiltAtt, parCompOnAtt;
     std::unique_ptr<ComboAtt>  modeAtt, chainAtt, motionRouteAtt, motionModeAtt, sourceAtt, monitorAtt, roomAtt, wallsAtt, preampAtt, chamberAtt;
     std::unique_ptr<ComboAtt>  eqTypeAtt, eqLowFreqAtt, eqMidFreqAtt, eqHighFreqAtt, compAtt, parRouteAtt;
