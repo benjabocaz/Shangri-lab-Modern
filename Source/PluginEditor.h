@@ -15,7 +15,7 @@ struct SharedModernAssets
 
     juce::Image metroImg, boothImg;
     std::array<juce::Image, 7> sourceImgs;
-    std::array<juce::Image, 3> micImgs;    // 0: Main Mono, 1: Main X-Y, 2: Stereo Pair (Shift)
+    std::array<juce::Image, 3> micImgs;    // 0: Main Mono, 1: Main X-Y, 2: Stereo Pair
     std::array<juce::Image, 2> farMicImgs; // 0: Far L, 1: Far R
 };
 
@@ -105,6 +105,7 @@ private:
     struct VisualSnapshot
     {
         bool roomOn = true, phaseSafe = true, mainStereo = false;
+        bool mic2DimMode = false, farShiftMode = true;
         int modeIdx = 1, roomIdx = 0, wallsLive = 1, sourceIdx = 0, monitorIdx = 0;
         std::uint8_t soloMask = 0;
         float pairSpread = 1.0f;
@@ -113,6 +114,7 @@ private:
         bool differsFrom (const VisualSnapshot& o) const noexcept
         {
             if (roomOn != o.roomOn || phaseSafe != o.phaseSafe || mainStereo != o.mainStereo
+                || mic2DimMode != o.mic2DimMode || farShiftMode != o.farShiftMode
                 || modeIdx != o.modeIdx || roomIdx != o.roomIdx || wallsLive != o.wallsLive
                 || sourceIdx != o.sourceIdx || monitorIdx != o.monitorIdx || soloMask != o.soloMask
                 || std::abs (pairSpread - o.pairSpread) > 0.001f)
@@ -155,6 +157,8 @@ private:
     std::atomic<float>* pRoomOn = nullptr;
     std::atomic<float>* pPhaseAlign = nullptr;
     std::atomic<float>* pMainStereo = nullptr;
+    std::atomic<float>* pMic2DimMode = nullptr;
+    std::atomic<float>* pFarShiftMode = nullptr;
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pRoom = nullptr;
     std::atomic<float>* pWalls = nullptr;
@@ -199,6 +203,7 @@ private:
     void applyFactoryPreset (int idx);
     void updateSoloButtonsUI();
     void updateSelectedStandButtonsUI (int selIdx);
+    void updateStandModeLabels (bool mic2Dim, bool farShift);
     void updateHqModeButtonText();
     void updateModeVisuals (int modeIdx);
     void updateRightRackLabels (int chamberIdx, bool syncOn);
@@ -217,6 +222,8 @@ private:
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pChamberType = nullptr;
     std::atomic<float>* pDelaySync = nullptr;
+    std::atomic<float>* pMic2DimMode = nullptr;
+    std::atomic<float>* pFarShiftMode = nullptr;
 
     juce::Image cachedBgImage;
     bool cachedBgExpanded = false;
@@ -233,6 +240,8 @@ private:
     int lastModeIdx = -1;
     int lastChamberTypeIdx = -1;
     bool lastDelaySyncState = true;
+    bool lastMic2DimState = false;
+    bool lastFarShiftState = true;
     bool lastHqBtnState = true;
     juce::String lastIrName;
 
@@ -247,6 +256,9 @@ private:
 
     juce::TextButton solo1Btn { "S" }, solo2Btn { "S" }, solo3Btn { "S" }, solo4Btn { "S" };
     juce::TextButton mic1SelBtn, mic2SelBtn, mic3SelBtn, mic4SelBtn;
+    // Mini botones LED de modo paralelo (DIM en Atril 2, SHF en Atriles 3+4)
+    juce::TextButton mic2DimBtn  { "D" };
+    juce::TextButton farShiftBtn { "M" };
 
     juce::ToggleButton phaseAlignBtn { "PHASE SAFE" };
     juce::ToggleButton phaseInvBtn   { "POLARITY INV" };
@@ -289,6 +301,7 @@ private:
     using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
     std::unique_ptr<ButtonAtt> phaseAlignAtt, phaseInvAtt, hqModeAtt, motionOnAtt, roomDeMudAtt, mainStereoAtt, roomOnAtt, delaySyncAtt, chamberOnAtt;
+    std::unique_ptr<ButtonAtt> mic2DimAtt, farShiftAtt;
     std::unique_ptr<ButtonAtt> eqOnAtt, compOnAtt, compScLinkAtt, compScFiltAtt, parCompOnAtt;
     std::unique_ptr<ComboAtt>  modeAtt, chainAtt, motionRouteAtt, motionModeAtt, sourceAtt, monitorAtt, roomAtt, wallsAtt, preampAtt, chamberAtt;
     std::unique_ptr<ComboAtt>  eqTypeAtt, eqLowFreqAtt, eqMidFreqAtt, eqHighFreqAtt, compAtt, parRouteAtt;
