@@ -7,7 +7,8 @@
 
 //==============================================================================
 // MicroMotionFX (Inspirado en Waves MondoMod — AM + FM en serie + Rotation)
-// Protege los graves (<160 Hz) en mono para cero cancelaciones de fase.
+// Alinea en fase la banda grave (<160 Hz) con el retardo central del FM para
+// suma 100% plana sin muescas de cancelacion.
 //==============================================================================
 class MicroMotionFX
 {
@@ -17,7 +18,6 @@ public:
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         const float fs = static_cast<float> (sr);
 
-        // Buffer circular corto (~45 ms) para FM en serie sin comb-filtering
         size_t needed = static_cast<size_t> (sr * 0.045);
         bufSize = 1;
         while (bufSize < needed) bufSize <<= 1;
@@ -25,6 +25,8 @@ public:
 
         delayBufL.assign (bufSize, 0.0f);
         delayBufR.assign (bufSize, 0.0f);
+        lowDelayBufL.assign (bufSize, 0.0f);
+        lowDelayBufR.assign (bufSize, 0.0f);
 
         xover160.prepare (sr, 160.0f);
 
@@ -37,6 +39,8 @@ public:
     {
         std::fill (delayBufL.begin(), delayBufL.end(), 0.0f);
         std::fill (delayBufR.begin(), delayBufR.end(), 0.0f);
+        std::fill (lowDelayBufL.begin(), lowDelayBufL.end(), 0.0f);
+        std::fill (lowDelayBufR.begin(), lowDelayBufR.end(), 0.0f);
         writePos = 0;
         xover160.reset();
         lfoPhase = 0.0f;
@@ -46,12 +50,9 @@ public:
         smInitialized = false;
     }
 
-    // modeIdx: 0 = Vocal Drift (micro-movimiento organico 5cm),
-    //          1 = Wide Orbit (rotacion estereo amplia),
-    //          2 = Subtle AM+FM (vibrato/tremolo centrado)
-    // rateHz:  0.05..6.0 Hz
-    // depth:   0.0..1.0
-    void processBuffer (juce::AudioBuffer<float>& buffer, bool enabled, int modeIdx, float rateHz, float depth) noexcept
+    // fmScale: 1.0 normal, ~0.65 cuando PHASE SAFE + Mic 2 MicroShift estan activos juntos
+    void processBuffer (juce::AudioBuffer<float>& buffer, bool enabled, int modeIdx,
+                        float rateHz, float depth, float fmScale = 1.0f) noexcept
     {
         if (! enabled || depth <= 0.001f || buffer.getNumChannels() < 2 || buffer.getNumSamples() <= 0)
         {
@@ -80,32 +81,31 @@ public:
             smInitialized = true;
         }
 
-        // Pesos de AM, FM (ms) y Rotation por modo
         float amScale  = 0.14f;
         float fmMaxMs  = 0.85f;
         float rotScale = 0.16f;
 
-        if (modeIdx == 0) // Vocal Drift (casi imperceptible, natural y vivo)
+        if (modeIdx == 0)
         {
             amScale  = 0.12f;
             fmMaxMs  = 0.70f;
             rotScale = 0.14f;
         }
-        else if (modeIdx == 1) // Wide Orbit (movimiento envolvente 3D)
+        else if (modeIdx == 1)
         {
             amScale  = 0.18f;
             fmMaxMs  = 1.65f;
             rotScale = 0.48f;
         }
-        else // 2: Subtle AM+FM (pulso organico centrado)
+        else
         {
             amScale  = 0.30f;
             fmMaxMs  = 1.35f;
             rotScale = 0.05f;
         }
 
-        const float baseDelaySamps = 0.0030f * fs; // 3.0 ms centro para excursion simetrica
-        const float maxFmSamps     = fmMaxMs * 0.001f * fs;
+        const float baseDelaySamps = 0.0025f * fs; // 2.5 ms centro (alineado en graves y agudos)
+        const float maxFmSamps     = fmMaxMs * std::clamp (fmScale, 0.25f, 1.0f) * 0.001f * fs;
         constexpr float twoPi      = juce::MathConstants<float>::twoPi;
 
         auto* L = buffer.getWritePointer (0);
@@ -121,23 +121,25 @@ public:
             lfoPhase += inc;
             if (lfoPhase >= twoPi) lfoPhase -= twoPi;
 
-            // Segundo LFO ligeramente desfasado en cuadratura para organicidad
             lfoPhase2 += inc * 1.13f;
             if (lfoPhase2 >= twoPi) lfoPhase2 -= twoPi;
 
             const float sin1 = AnalogDspFast::fastSin (lfoPhase);
             const float sin2 = AnalogDspFast::fastSin (lfoPhase2);
 
-            // Split Linkwitz-Riley 2do orden a 160 Hz:
-            // low - high suma 100% plano (0.00 dB ripple)
             float lowL = 0.0f, hiL = 0.0f;
             float lowR = 0.0f, hiR = 0.0f;
             xover160.processSample (0, L[i], lowL, hiL);
             xover160.processSample (1, R[i], lowR, hiR);
 
-            // Escribir banda alta en buffer circular para FM en serie
-            delayBufL[writePos] = hiL;
-            delayBufR[writePos] = hiR;
+            // Ambas bandas pasan por el mismo retardo base (2.5 ms) para fase 100% alineada
+            lowDelayBufL[writePos] = lowL;
+            lowDelayBufR[writePos] = lowR;
+            delayBufL[writePos]    = hiL;
+            delayBufR[writePos]    = hiR;
+
+            const float alignedLowL = readFrac (lowDelayBufL, baseDelaySamps);
+            const float alignedLowR = readFrac (lowDelayBufR, baseDelaySamps);
 
             const float fmOffsetL = sin1 * maxFmSamps * smDepth;
             const float fmOffsetR = (modeIdx == 2 ? sin1 : -sin2) * maxFmSamps * smDepth;
@@ -145,23 +147,17 @@ public:
             float modHiL = readFrac (delayBufL, baseDelaySamps + fmOffsetL);
             float modHiR = readFrac (delayBufR, baseDelaySamps + fmOffsetR);
 
-            // AM (respiracion sutil de amplitud)
             const float amGainL = 1.0f + sin2 * (amScale * smDepth);
             const float amGainR = 1.0f - sin2 * (amScale * smDepth * (modeIdx == 2 ? -1.0f : 0.75f));
             modHiL *= amGainL;
             modHiR *= amGainR;
 
-            // Rotation (paneo/orbita en banda media-alta manteniendo potencia constante)
             const float rotAmt = sin1 * (rotScale * smDepth);
             const float panL = std::sqrt (std::clamp (1.0f - rotAmt, 0.25f, 1.75f));
             const float panR = std::sqrt (std::clamp (1.0f + rotAmt, 0.25f, 1.75f));
 
-            const float outHiL = modHiL * panL;
-            const float outHiR = modHiR * panR;
-
-            // Recombinacion plana: low - outHi
-            L[i] = lowL - outHiL;
-            R[i] = lowR - outHiR;
+            L[i] = alignedLowL - (modHiL * panL);
+            R[i] = alignedLowR - (modHiR * panR);
 
             writePos = (writePos + 1) & mask;
         }
@@ -180,7 +176,7 @@ private:
 
     double sr = 44100.0;
     size_t bufSize = 2048, mask = 2047, writePos = 0;
-    std::vector<float> delayBufL, delayBufR;
+    std::vector<float> delayBufL, delayBufR, lowDelayBufL, lowDelayBufR;
     LR2SplitStereo xover160;
 
     float smoothCoeff = 0.001f;
