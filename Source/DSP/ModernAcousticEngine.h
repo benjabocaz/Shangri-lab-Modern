@@ -118,21 +118,11 @@ public:
         const double sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         const float fs = static_cast<float> (sr);
 
-        // Banda 1: Barro (210 - 400 Hz)
-        mudHp.prepare (sr);    mudHp.setHighPass (210.0f, 0.7071f);
-        mudLp.prepare (sr);    mudLp.setLowPass  (400.0f, 0.7071f);
-
-        // Banda 2: Caja / Nasalidad (900 - 1450 Hz)
-        boxHp.prepare (sr);    boxHp.setHighPass (900.0f, 0.7071f);
-        boxLp.prepare (sr);    boxLp.setLowPass  (1450.0f, 0.7071f);
-
-        // Banda 3: Aspereza / Harshness (2500 - 5000 Hz)
-        harshHp.prepare (sr);  harshHp.setHighPass (2500.0f, 0.7071f);
-        harshLp.prepare (sr);  harshLp.setLowPass  (5000.0f, 0.7071f);
-
-        // Banda 4: Sibilancia / Filo brillante (6200 - 9500 Hz)
-        sibHp.prepare (sr);    sibHp.setHighPass (6200.0f, 0.7071f);
-        sibLp.prepare (sr);    sibLp.setLowPass  (9500.0f, 0.7071f);
+        // 1 filtro Band-Pass por banda (mitad de CPU que HPF+LPF)
+        mudBp.prepare (sr);   mudBp.setBandPass   (290.0f,  1.25f);
+        boxBp.prepare (sr);   boxBp.setBandPass   (1150.0f, 1.45f);
+        harshBp.prepare (sr); harshBp.setBandPass (3600.0f, 1.35f);
+        sibBp.prepare (sr);   sibBp.setBandPass   (7800.0f, 1.50f);
 
         atkCoeff = 1.0f - std::exp (-1.0f / (0.0030f * fs));
         relCoeff = 1.0f - std::exp (-1.0f / (0.0480f * fs));
@@ -141,15 +131,9 @@ public:
 
     void reset()
     {
-        mudHp.reset();   mudLp.reset();
-        boxHp.reset();   boxLp.reset();
-        harshHp.reset(); harshLp.reset();
-        sibHp.reset();   sibLp.reset();
+        mudBp.reset(); boxBp.reset(); harshBp.reset(); sibBp.reset();
         refEnv = 0.0f;
-        mudEnv.fill (0.0f);
-        boxEnv.fill (0.0f);
-        harshEnv.fill (0.0f);
-        sibEnv.fill (0.0f);
+        mudEnv.fill (0.0f); boxEnv.fill (0.0f); harshEnv.fill (0.0f); sibEnv.fill (0.0f);
     }
 
     inline void processStereo (float& wetL, float& wetR, float dryRefLevel) noexcept
@@ -169,33 +153,25 @@ public:
         {
             const auto c = static_cast<size_t> (ch);
 
-            // 1. Barro
-            const float mudBand = mudLp.processSample (ch, mudHp.processSample (ch, w));
+            const float mudBand = mudBp.processSample (ch, w);
             const float absMud = std::abs (mudBand);
             mudEnv[c] += ((absMud > mudEnv[c]) ? atkCoeff : relCoeff) * (absMud - mudEnv[c]);
-            const float mudDuck = std::clamp (std::max (0.0f, mudEnv[c] - mudThresh) * invRefNorm * 2.0f * activeGate, 0.0f, 0.40f);
-            w -= mudBand * mudDuck;
+            w -= mudBand * std::clamp (std::max (0.0f, mudEnv[c] - mudThresh) * invRefNorm * 2.0f * activeGate, 0.0f, 0.40f);
 
-            // 2. Caja / Nasal
-            const float boxBand = boxLp.processSample (ch, boxHp.processSample (ch, w));
+            const float boxBand = boxBp.processSample (ch, w);
             const float absBox = std::abs (boxBand);
             boxEnv[c] += ((absBox > boxEnv[c]) ? atkCoeff : relCoeff) * (absBox - boxEnv[c]);
-            const float boxDuck = std::clamp (std::max (0.0f, boxEnv[c] - boxThresh) * invRefNorm * 1.9f * activeGate, 0.0f, 0.36f);
-            w -= boxBand * boxDuck;
+            w -= boxBand * std::clamp (std::max (0.0f, boxEnv[c] - boxThresh) * invRefNorm * 1.9f * activeGate, 0.0f, 0.36f);
 
-            // 3. Aspereza
-            const float harshBand = harshLp.processSample (ch, harshHp.processSample (ch, w));
+            const float harshBand = harshBp.processSample (ch, w);
             const float absHarsh = std::abs (harshBand);
             harshEnv[c] += ((absHarsh > harshEnv[c]) ? atkCoeff : relCoeff) * (absHarsh - harshEnv[c]);
-            const float harshDuck = std::clamp (std::max (0.0f, harshEnv[c] - harshThresh) * invRefNorm * 2.1f * activeGate, 0.0f, 0.38f);
-            w -= harshBand * harshDuck;
+            w -= harshBand * std::clamp (std::max (0.0f, harshEnv[c] - harshThresh) * invRefNorm * 2.1f * activeGate, 0.0f, 0.38f);
 
-            // 4. Sibilancia / Brillo filoso
-            const float sibBand = sibLp.processSample (ch, sibHp.processSample (ch, w));
+            const float sibBand = sibBp.processSample (ch, w);
             const float absSib = std::abs (sibBand);
             sibEnv[c] += ((absSib > sibEnv[c]) ? atkCoeff : relCoeff) * (absSib - sibEnv[c]);
-            const float sibDuck = std::clamp (std::max (0.0f, sibEnv[c] - sibThresh) * invRefNorm * 2.4f * activeGate, 0.0f, 0.46f);
-            w -= sibBand * sibDuck;
+            w -= sibBand * std::clamp (std::max (0.0f, sibEnv[c] - sibThresh) * invRefNorm * 2.4f * activeGate, 0.0f, 0.46f);
         };
 
         cleanChannel (0, wetL);
@@ -203,7 +179,7 @@ public:
     }
 
 private:
-    StereoBiquad mudHp, mudLp, boxHp, boxLp, harshHp, harshLp, sibHp, sibLp;
+    StereoBiquad mudBp, boxBp, harshBp, sibBp;
     float atkCoeff = 0.005f, relCoeff = 0.0004f;
     float refEnv = 0.0f;
     std::array<float, 2> mudEnv {}, boxEnv {}, harshEnv {}, sibEnv {};
@@ -221,14 +197,15 @@ public:
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         const float fs = static_cast<float> (sr);
 
-        // Buffer de ~80 ms para micro-pitch / ensanchador sin latencia extra
-        size_t needed = static_cast<size_t> (sr * 0.080);
+        size_t needed = static_cast<size_t> (sr * 0.120);
         bufSize = 1;
         while (bufSize < needed) bufSize <<= 1;
         mask = bufSize - 1;
 
         ringL.assign (bufSize, 0.0f);
         ringR.assign (bufSize, 0.0f);
+        lowBufL.assign (bufSize, 0.0f);
+        lowBufR.assign (bufSize, 0.0f);
 
         xoverBand.prepare (sr, 240.0f);
         smoothCoeff = 1.0f - std::exp (-1.0f / (0.025f * fs));
@@ -240,11 +217,14 @@ public:
     {
         std::fill (ringL.begin(), ringL.end(), 0.0f);
         std::fill (ringR.begin(), ringR.end(), 0.0f);
+        std::fill (lowBufL.begin(), lowBufL.end(), 0.0f);
+        std::fill (lowBufR.begin(), lowBufR.end(), 0.0f);
         writePos = 0;
         xoverBand.reset();
-        phaseL = 0.0f;
-        phaseR = juce::MathConstants<float>::pi;
-        smDepthY = 0.5f;
+        grainPhaseL = 0.0f;
+        grainPhaseR = 0.5f;
+        smDepthY = 0.42f;
+        smDetuneX = 0.0f;
         smInitialized = false;
     }
 
@@ -254,73 +234,92 @@ public:
         if (s == lastSourceIdx) return;
         lastSourceIdx = s;
 
-        // Frecuencia de cruce automatica segun la fuente para mantener graves/cuerpo limpios
         float splitHz = 240.0f;
         switch (s)
         {
-            case 0: splitHz = 260.0f; break; // Vocals
-            case 1: splitHz = 220.0f; break; // Drums
-            case 2: splitHz = 190.0f; break; // Ensemble
-            case 3: splitHz = 210.0f; break; // Monitors
+            case 0: splitHz = 260.0f; break;
+            case 1: splitHz = 220.0f; break;
+            case 2: splitHz = 190.0f; break;
+            case 3: splitHz = 210.0f; break;
             case 4:
-            case 5: splitHz = 185.0f; break; // Guitar Cab Mono / Stereo
-            case 6: splitHz = 360.0f; break; // Bass Amp (protege sub y grave)
+            case 5: splitHz = 185.0f; break;
+            case 6: splitHz = 360.0f; break;
         }
         xoverBand.prepare (sr, splitHz);
     }
 
-    // mic2Y: 0.0 (cerca -> Tight) .. 1.0 (lejos -> Loose)
-    // pairSpread: 0.0 .. 1.5 (apertura estereo del par)
-    inline void processStereo (float& inL, float& inR, float mic2Y, float pairSpread) noexcept
+    // mic2X (-1..1): abs(mic2X) controla DETUNE estatico (+/- 4 cents centro .. +/- 15 cents bordes)
+    // mic2Y (0..1):  controla DELAY (0 = Tight ~5 ms .. 1 = Loose ~22 ms)
+    inline void processStereo (float& inL, float& inR, float mic2X, float mic2Y, float pairSpread) noexcept
     {
         const float fs = static_cast<float> (sr);
         const float targetY = std::clamp (mic2Y, 0.0f, 1.0f);
+        const float targetX = std::clamp (std::abs (mic2X), 0.0f, 1.0f);
+
         if (! smInitialized)
         {
-            smDepthY = targetY;
+            smDepthY  = targetY;
+            smDetuneX = targetX;
             smInitialized = true;
         }
-        smDepthY += smoothCoeff * (targetY - smDepthY);
+        smDepthY  += smoothCoeff * (targetY - smDepthY);
+        smDetuneX += smoothCoeff * (targetX - smDetuneX);
 
-        // Cerca (Y=0): ~5.5 ms, micro-desviacion tight (~6 cents)
-        // Lejos (Y=1): ~16.5 ms, micro-desviacion loose (~14 cents)
-        const float centerDelaySamps = juce::jmap (smDepthY, 0.0f, 1.0f, 0.0055f, 0.0165f) * fs;
-        const float sweepSamps       = juce::jmap (smDepthY, 0.0f, 1.0f, 0.0014f, 0.0042f) * fs;
-        const float lfoRateHz        = juce::jmap (smDepthY, 0.0f, 1.0f, 1.35f, 0.58f);
+        // Eje Y: Tight (5 ms) -> Loose (22 ms)
+        const float baseDelaySamps = juce::jmap (smDepthY, 0.0f, 1.0f, 0.0050f, 0.0220f) * fs;
+        const float grainWinSamps  = 0.036f * fs; // Ventana 36 ms suave con crossfade Hann
 
-        constexpr float twoPi = juce::MathConstants<float>::twoPi;
-        const float inc = twoPi * lfoRateHz / fs;
-        phaseL += inc;
-        if (phaseL >= twoPi) phaseL -= twoPi;
-        phaseR += inc * 0.97f;
-        if (phaseR >= twoPi) phaseR -= twoPi;
+        // Eje X: Detune estatico en cents (+cents en L, -cents en R, sin vaiven LFO)
+        const float detuneCents = juce::jmap (smDetuneX, 0.0f, 1.0f, 4.5f, 15.5f);
+        const float ratioUp     = AnalogDspFast::fastExp2 ( detuneCents / 1200.0f);
+        const float ratioDown   = AnalogDspFast::fastExp2 (-detuneCents / 1200.0f);
 
-        // Split en banda baja (intacta) y banda alta (micro-shifted)
+        // Velocidad de lectura de los granos (en ciclos de ventana por muestra)
+        const float incUp   = (1.0f - ratioUp)   / grainWinSamps; // negativo -> lectura avanza hacia adelante
+        const float incDown = (1.0f - ratioDown) / grainWinSamps; // positivo -> lectura retrasa suavemente
+
+        grainPhaseL += incUp;
+        if (grainPhaseL < 0.0f)  grainPhaseL += 1.0f;
+        if (grainPhaseL >= 1.0f) grainPhaseL -= 1.0f;
+
+        grainPhaseR += incDown;
+        if (grainPhaseR < 0.0f)  grainPhaseR += 1.0f;
+        if (grainPhaseR >= 1.0f) grainPhaseR -= 1.0f;
+
         float lowL = 0.0f, hiL = 0.0f;
         float lowR = 0.0f, hiR = 0.0f;
         xoverBand.processSample (0, inL, lowL, hiL);
         xoverBand.processSample (1, inR, lowR, hiR);
 
-        ringL[writePos] = hiL;
-        ringR[writePos] = hiR;
+        ringL[writePos]   = hiL;
+        ringR[writePos]   = hiR;
+        lowBufL[writePos] = lowL;
+        lowBufR[writePos] = lowR;
 
-        // Pitch opuesto sutil en L y R (estilo MicroShift)
-        const float dL = std::max (2.0f, centerDelaySamps + AnalogDspFast::fastSin (phaseL) * sweepSamps);
-        const float dR = std::max (2.0f, centerDelaySamps - AnalogDspFast::fastSin (phaseR) * sweepSamps);
+        // Doble grano desfasado 0.5 con ventana triangular/Hann para cero clicks
+        auto readGrain = [&] (const std::vector<float>& buf, float ph, float extraDelay) noexcept -> float
+        {
+            const float ph2 = (ph >= 0.5f) ? (ph - 0.5f) : (ph + 0.5f);
+            const float w1  = 0.5f - 0.5f * AnalogDspFast::fastSin ((ph  * 2.0f - 0.5f) * juce::MathConstants<float>::pi);
+            const float w2  = 0.5f - 0.5f * AnalogDspFast::fastSin ((ph2 * 2.0f - 0.5f) * juce::MathConstants<float>::pi);
+            const float s1  = readFrac (buf, baseDelaySamps + extraDelay + ph  * grainWinSamps);
+            const float s2  = readFrac (buf, baseDelaySamps + extraDelay + ph2 * grainWinSamps);
+            return s1 * w1 + s2 * w2;
+        };
 
-        const float shL = readFrac (ringL, dL);
-        const float shR = readFrac (ringR, dR);
+        // L ligeramente mas adelantado (+cents), R con leve desfase extra (-cents)
+        const float shL = readGrain (ringL, grainPhaseL, 0.0f);
+        const float shR = readGrain (ringR, grainPhaseR, 0.0022f * fs);
 
-        // Mezcla 65% micro-shifted + 35% directo de banda alta para cuerpo + anchura
-        const float mixHiL = 0.35f * hiL + 0.65f * shL;
-        const float mixHiR = 0.35f * hiR + 0.65f * shR;
+        const float widthGain = juce::jmap (std::clamp (pairSpread, 0.0f, 1.5f), 0.0f, 1.5f, 0.72f, 1.25f);
+        const float midHi  = 0.5f * (shL + shR);
+        const float sideHi = 0.5f * (shL - shR) * widthGain;
 
-        const float widthGain = juce::jmap (std::clamp (pairSpread, 0.0f, 1.5f), 0.0f, 1.5f, 0.70f, 1.25f);
-        const float midHi  = 0.5f * (mixHiL + mixHiR);
-        const float sideHi = 0.5f * (mixHiL - mixHiR) * widthGain;
+        const float alignedLowL = readFrac (lowBufL, baseDelaySamps);
+        const float alignedLowR = readFrac (lowBufR, baseDelaySamps);
 
-        inL = lowL - (midHi + sideHi);
-        inR = lowR - (midHi - sideHi);
+        inL = alignedLowL - (midHi + sideHi);
+        inR = alignedLowR - (midHi - sideHi);
 
         writePos = (writePos + 1) & mask;
     }
@@ -337,13 +336,13 @@ private:
     }
 
     double sr = 44100.0;
-    size_t bufSize = 4096, mask = 4095, writePos = 0;
-    std::vector<float> ringL, ringR;
+    size_t bufSize = 8192, mask = 8191, writePos = 0;
+    std::vector<float> ringL, ringR, lowBufL, lowBufR;
     LR2SplitStereo xoverBand;
 
     float smoothCoeff = 0.001f;
-    float phaseL = 0.0f, phaseR = 3.14159265f;
-    float smDepthY = 0.5f;
+    float grainPhaseL = 0.0f, grainPhaseR = 0.5f;
+    float smDepthY = 0.42f, smDetuneX = 0.0f;
     bool smInitialized = false;
     int lastSourceIdx = -1;
 };
@@ -1544,7 +1543,7 @@ public:
                 }
 
                 // Aplica el MicroShift 3D sensible a distancia Y y apertura pairW
-                mic2MicroShift.processStereo (shL, shR, yDist, pairW);
+                mic2MicroShift.processStereo (shL, shR, cfg.micX[1], yDist, pairW);
 
                 ambL += shL * smPanL[1] * g;
                 ambR += shR * smPanR[1] * g;
