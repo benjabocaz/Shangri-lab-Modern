@@ -115,7 +115,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
 
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "source", "Source", juce::StringArray {
-            "Vocals", "Drums", "Ensemble", "Monitors",
+            "Vocals", "Drums", "Guitar / Piano / Synth", "Monitors",
             "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
