@@ -41,7 +41,6 @@ public:
     float getOutputVuDb() const { return outputVuDb.load (std::memory_order_relaxed); }
     float getCompGrDb() const { return consoleChain.getMainCompGrDb(); }
 
-    // Mascara de 4 bits para Solo Multiple (bit 0 = mic 1 .. bit 3 = mic 4; 0 = sin solo)
     void setSoloMask (std::uint8_t mask) { soloMask.store (mask & 0x0Fu, std::memory_order_relaxed); }
     std::uint8_t getSoloMask() const { return soloMask.load (std::memory_order_relaxed); }
 
@@ -83,7 +82,7 @@ private:
     std::atomic<float> outputVuDb { -60.0f };
     std::atomic<std::uint8_t> soloMask { 0 };
 
-    // Punteros cacheados de APVTS (cero busquedas de strings en el hilo de audio)
+    // Punteros cacheados de APVTS
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pChainOrder = nullptr;
     std::atomic<float>* pPhaseAlign = nullptr;
@@ -114,6 +113,7 @@ private:
     std::array<std::atomic<float>*, 4> pMicGain {};
 
     std::atomic<float>* pChamberOn = nullptr;
+    std::atomic<float>* pDelaySync = nullptr;
     std::atomic<float>* pChamberType = nullptr;
     std::atomic<float>* pChamberMix = nullptr;
     std::atomic<float>* pChamberDecay = nullptr;
@@ -145,8 +145,7 @@ private:
     std::atomic<float>* pInputGain = nullptr;
     std::atomic<float>* pOutputGain = nullptr;
 
-    // Cache para evitar recalcular coeficientes cuando no se mueven perillas
-    int lastSrcIdx = -1, lastMonIdx = -1;
+    int lastSrcIdx = -1, lastMonIdx = -1, lastPreampCircuit = -1;
     float lastDrvAmt = -1.0f;
     float lastOffAxis = -1.0f;
     int lastEqType = -1, lastLowF = -1, lastMidF = -1, lastHighF = -1;
