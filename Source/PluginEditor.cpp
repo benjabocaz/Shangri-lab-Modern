@@ -80,13 +80,12 @@ namespace
 
     ModernRoomGeometry getModernRoomGeometry (int /*roomIdx*/) noexcept
     {
-        // Metro / Glass y Modern Dry Booth comparten exactamente la misma perspectiva 21:9
         return { 0.62f, 0.96f, 0.24f, 0.42f, 0.64f, 1.15f };
     }
 }
 
 //==============================================================================
-// SharedModernAssets (Decodifica, reescala y limpia Chroma Key UNA sola vez)
+// SharedModernAssets
 //==============================================================================
 SharedModernAssets::SharedModernAssets()
 {
@@ -158,7 +157,7 @@ SharedModernAssets::SharedModernAssets()
 }
 
 //==============================================================================
-// ModernTitaniumLookAndFeel (Aluminio Cepillado + Perillas Mecanizadas Hi-Fi)
+// ModernTitaniumLookAndFeel (Perillas con reflejo metalico conico en cache 2x!)
 //==============================================================================
 ModernTitaniumLookAndFeel::ModernTitaniumLookAndFeel()
 {
@@ -171,6 +170,110 @@ ModernTitaniumLookAndFeel::ModernTitaniumLookAndFeel()
     setColour (juce::PopupMenu::highlightedTextColourId, juce::Colour (0xffffffff));
     setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe6eef6));
     setColour (juce::TextButton::textColourOnId, juce::Colour (0xffffffff));
+}
+
+const juce::Image& ModernTitaniumLookAndFeel::getOrCreateKnobCapCache (int diameterPx)
+{
+    const int d = std::clamp (diameterPx, 16, 160);
+    auto it = knobCapCache.find (d);
+    if (it != knobCapCache.end())
+        return it->second;
+
+    // Renderizado UNA sola vez en Retina 2x con reflejo metalico conico (anisotropico) real
+    constexpr int scale = 2;
+    const int pad = 6 * scale;
+    const int imgSize = d * scale + pad * 2;
+    juce::Image img (juce::Image::ARGB, imgSize, imgSize, true);
+
+    const float cx = static_cast<float> (imgSize) * 0.5f;
+    const float cy = static_cast<float> (imgSize) * 0.5f;
+    const float R  = static_cast<float> (d * scale) * 0.5f;
+    const float capR = R * 0.72f;
+
+    {
+        juce::Graphics g (img);
+        // Sombra proyectada realista hacia abajo
+        for (int s = 3; s >= 1; --s)
+        {
+            const float spread = static_cast<float> (s) * 2.2f;
+            const float alpha  = 0.14f * static_cast<float> (4 - s);
+            g.setColour (juce::Colours::black.withAlpha (alpha));
+            g.fillEllipse (cx - R + 1.0f, cy - R + 3.2f * scale + spread * 0.35f,
+                           R * 2.0f + spread * 0.25f, R * 2.0f + spread * 0.25f);
+        }
+
+        // Falda exterior en grafito anodizado con bisel sutil
+        juce::ColourGradient skirt (juce::Colour (0xff3a424d), cx - R * 0.55f, cy - R * 0.55f,
+                                    juce::Colour (0xff10141a), cx + R * 0.65f, cy + R * 0.65f, true);
+        g.setGradientFill (skirt);
+        g.fillEllipse (cx - R, cy - R, R * 2.0f, R * 2.0f);
+
+        g.setColour (juce::Colour (0xff788596).withAlpha (0.62f));
+        g.drawEllipse (cx - R + 1.0f, cy - R + 1.0f, R * 2.0f - 2.0f, R * 2.0f - 2.0f, 1.5f);
+    }
+
+    // Pixel-shader ligero para tapa central con reflejo conico metalico + micro-surcos de torno
+    {
+        juce::Image::BitmapData bm (img, juce::Image::BitmapData::readWrite);
+        const int x0 = std::max (0, static_cast<int> (std::floor (cx - capR - 2.0f)));
+        const int x1 = std::min (imgSize - 1, static_cast<int> (std::ceil  (cx + capR + 2.0f)));
+        const int y0 = std::max (0, static_cast<int> (std::floor (cy - capR - 2.0f)));
+        const int y1 = std::min (imgSize - 1, static_cast<int> (std::ceil  (cy + capR + 2.0f)));
+
+        for (int py = y0; py <= y1; ++py)
+        {
+            const float dy = static_cast<float> (py) - cy;
+            for (int px = x0; px <= x1; ++px)
+            {
+                const float dx = static_cast<float> (px) - cx;
+                const float dist = std::hypot (dx, dy);
+                if (dist > capR + 1.0f) continue;
+
+                const float ang = std::atan2 (dy, dx);
+                // Reflejo anisotropico conico (2 lobulos luminosos diagonales opuestos como aluminio torneado)
+                const float c2 = std::cos (2.0f * (ang + 0.68f));
+                const float c1 = std::cos (ang + 2.35f); // iluminacion cenital suave desde arriba-izq
+                const float rNorm = std::clamp (dist / capR, 0.0f, 1.0f);
+
+                // Micro-surcos concentricos sutiles de mecanizado
+                const float rings = 0.032f * std::sin (dist * 1.45f);
+
+                float lum = 0.66f + 0.25f * c2 + 0.08f * c1 + rings;
+                // Bisel luminoso en el borde externo de la tapa
+                if (rNorm > 0.88f)
+                    lum += (rNorm - 0.88f) * 1.15f * (0.4f + 0.6f * std::max (0.0f, c1));
+
+                lum = std::clamp (lum, 0.24f, 0.96f);
+
+                // Tinte titanio frio sutil (ligeramente azulado en reflejos)
+                const auto rCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * 246.0f)), 0, 255));
+                const auto gCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * 250.0f)), 0, 255));
+                const auto bCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * 255.0f)), 0, 255));
+
+                if (dist <= capR - 0.6f)
+                {
+                    bm.setPixelColour (px, py, juce::Colour::fromRGBA (rCol, gCol, bCol, 255));
+                }
+                else
+                {
+                    const float edgeAlpha = std::clamp (capR + 0.6f - dist, 0.0f, 1.0f);
+                    const auto existing = bm.getPixelColour (px, py);
+                    const auto blended = existing.interpolatedWith (juce::Colour::fromRGBA (rCol, gCol, bCol, 255), edgeAlpha);
+                    bm.setPixelColour (px, py, blended);
+                }
+            }
+        }
+    }
+
+    {
+        juce::Graphics g (img);
+        // Sombra fina alrededor del bisel interior de la tapa
+        g.setColour (juce::Colour (0xff191e26).withAlpha (0.72f));
+        g.drawEllipse (cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 1.5f);
+    }
+
+    auto res = knobCapCache.emplace (d, std::move (img));
+    return res.first->second;
 }
 
 void ModernTitaniumLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
@@ -195,51 +298,29 @@ void ModernTitaniumLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int 
         const float ty = cy - std::cos (a) * tickR;
         const bool lit = frac <= sliderPos + 0.01f;
         const float dotR = (i == 0 || i == 5 || i == 10) ? 1.55f : 1.10f;
-        g.setColour (lit ? juce::Colour (0xff36a2f5) : juce::Colour (0xff3a424d));
+        g.setColour (lit ? juce::Colour (0xff36a2f5) : juce::Colour (0xff353d47));
         g.fillEllipse (tx - dotR, ty - dotR, dotR * 2.0f, dotR * 2.0f);
     }
 
-    // Sombra suave realista sobre el chasis
-    g.setColour (juce::Colours::black.withAlpha (0.48f));
-    g.fillEllipse (cx - radius + 1.2f, cy - radius + 3.4f, radius * 2.0f, radius * 2.0f);
+    // Dibuja la base torneada pre-renderizada (0% costo de gradientes!)
+    const int diamInt = std::max (16, static_cast<int> (std::round (radius * 2.0f)));
+    const auto& capImg = getOrCreateKnobCapCache (diamInt);
+    const float drawSize = static_cast<float> (diamInt) + 12.0f;
+    g.drawImage (capImg,
+                 juce::Rectangle<float> (cx - drawSize * 0.5f, cy - drawSize * 0.5f, drawSize, drawSize),
+                 juce::RectanglePlacement::stretchToFit);
 
-    // Falda exterior en grafito anodizado oscuro (contraste Hi-Fi)
-    juce::ColourGradient skirt (juce::Colour (0xff363d47), cx - radius * 0.55f, cy - radius * 0.55f,
-                                juce::Colour (0xff12161c), cx + radius * 0.65f, cy + radius * 0.65f, true);
-    g.setGradientFill (skirt);
-    g.fillEllipse (cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
-
-    // Bisel metalico fino exterior
-    g.setColour (juce::Colour (0xff707d8f).withAlpha (0.72f));
-    g.drawEllipse (cx - radius + 0.5f, cy - radius + 0.5f, radius * 2.0f - 1.0f, radius * 2.0f - 1.0f, 1.0f);
-
-    // Tapa central de aluminio mecanizado cepillado (reflejo brillante arriba-izquierda)
-    const float capR = radius * 0.69f;
-    juce::ColourGradient cap (juce::Colour (0xfff2f6fa), cx - capR * 0.48f, cy - capR * 0.52f,
-                              juce::Colour (0xff7d8794), cx + capR * 0.60f, cy + capR * 0.60f, true);
-    g.setGradientFill (cap);
-    g.fillEllipse (cx - capR, cy - capR, capR * 2.0f, capR * 2.0f);
-
-    // Anillo biselado de la tapa
-    g.setColour (juce::Colour (0xff2c333d).withAlpha (0.65f));
-    g.drawEllipse (cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 1.0f);
-
-    // Micro-surco concentrico sutil de torno
-    const float innerR = capR * 0.72f;
-    g.setColour (juce::Colours::white.withAlpha (0.28f));
-    g.drawEllipse (cx - innerR, cy - innerR, innerR * 2.0f, innerR * 2.0f, 0.75f);
-
-    // Puntero mecanizado en grafito oscuro con nucleo luminoso
+    // Puntero mecanizado en grafito profundo con guia azul hielo
     juce::Path pointer;
-    pointer.addRoundedRectangle (-1.55f, -radius * 0.86f, 3.1f, radius * 0.48f, 1.3f);
+    pointer.addRoundedRectangle (-1.55f, -radius * 0.84f, 3.1f, radius * 0.46f, 1.3f);
     pointer.applyTransform (juce::AffineTransform::rotation (angle).translated (cx, cy));
-    g.setColour (juce::Colour (0xff151a22));
+    g.setColour (juce::Colour (0xff12161d));
     g.fillPath (pointer);
 
     juce::Path tip;
-    tip.addRoundedRectangle (-0.75f, -radius * 0.82f, 1.5f, radius * 0.24f, 0.7f);
+    tip.addRoundedRectangle (-0.65f, -radius * 0.80f, 1.3f, radius * 0.22f, 0.6f);
     tip.applyTransform (juce::AffineTransform::rotation (angle).translated (cx, cy));
-    g.setColour (juce::Colour (0xff6cc6ff));
+    g.setColour (juce::Colour (0xff78d0ff));
     g.fillPath (tip);
 }
 
@@ -283,8 +364,8 @@ void ModernTitaniumLookAndFeel::drawToggleButton (juce::Graphics& g, juce::Toggl
     g.setColour (isOn ? juce::Colour (0xff48aef7) : juce::Colour (0xff4a5668));
     g.drawRoundedRectangle (area, 4.0f, isOn ? 1.35f : 1.0f);
 
-    const float ledR = 3.6f;
-    const float ledX = area.getX() + 9.0f;
+    const float ledR = 3.5f;
+    const float ledX = area.getX() + 8.5f;
     const float ledY = area.getCentreY();
 
     if (isOn)
@@ -300,14 +381,18 @@ void ModernTitaniumLookAndFeel::drawToggleButton (juce::Graphics& g, juce::Toggl
     g.fillEllipse (ledX - ledR, ledY - ledR, ledR * 2.0f, ledR * 2.0f);
 
     g.setColour (isOn ? juce::Colour (0xfff4f9ff) : juce::Colour (0xff9aa8ba));
-    g.setFont (juce::Font (juce::FontOptions (9.1f).withStyle ("Bold")));
-    g.drawText (button.getButtonText(), area.withTrimmedLeft (16.0f).reduced (2.0f, 0.0f), juce::Justification::centredLeft);
+    g.setFont (juce::Font (juce::FontOptions (8.9f).withStyle ("Bold")));
+    g.drawText (button.getButtonText(), area.withTrimmedLeft (15.0f).reduced (2.0f, 0.0f), juce::Justification::centredLeft);
 }
 
 //==============================================================================
-// ModernVuMeter (Iluminacion blanca-hielo Hi-Fi)
+// ModernVuMeter (Opaco + 24 Hz — minimo costo GPU)
 //==============================================================================
-ModernVuMeter::ModernVuMeter (ShangriLabModernProcessor& proc) : processor (proc) { startTimerHz (30); }
+ModernVuMeter::ModernVuMeter (ShangriLabModernProcessor& proc) : processor (proc)
+{
+    setOpaque (true);
+    startTimerHz (24);
+}
 
 void ModernVuMeter::timerCallback()
 {
@@ -317,10 +402,10 @@ void ModernVuMeter::timerCallback()
     else
         target = juce::jmap (std::clamp (processor.getOutputVuDb(), -36.0f, 3.0f), -36.0f, 3.0f, 0.0f, 1.0f);
 
-    const float next = smoothedNeedle * 0.72f + target * 0.28f;
+    const float next = smoothedNeedle * 0.70f + target * 0.30f;
     smoothedNeedle = (std::abs (next - target) < 0.0005f) ? target : next;
 
-    if (std::abs (smoothedNeedle - lastPaintedNeedle) > 0.0012f)
+    if (std::abs (smoothedNeedle - lastPaintedNeedle) > 0.0014f)
     {
         lastPaintedNeedle = smoothedNeedle;
         repaint();
@@ -329,6 +414,8 @@ void ModernVuMeter::timerCallback()
 
 void ModernVuMeter::paint (juce::Graphics& g)
 {
+    g.fillAll (juce::Colour (0xff12171f));
+
     auto r = getLocalBounds().toFloat().reduced (1.0f);
     g.setColour (juce::Colour (0xff10141b));
     g.fillRoundedRectangle (r, 5.0f);
@@ -370,12 +457,32 @@ void ModernVuMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-// Modern4MicStagePad (2 Salas Modernas + Solo Multiple + Mic 2 MicroShift 3D)
+// Modern4MicStagePad (Opaco + Punteros cacheados + 15 Hz polling)
 //==============================================================================
 Modern4MicStagePad::Modern4MicStagePad (ShangriLabModernProcessor& proc)
     : processor (proc), apvts (proc.apvts)
 {
-    startTimerHz (24);
+    setOpaque (true);
+
+    pRoomOn      = apvts.getRawParameterValue ("roomOn");
+    pPhaseAlign  = apvts.getRawParameterValue ("phaseAlign");
+    pMainStereo  = apvts.getRawParameterValue ("mainStereo");
+    pMode        = apvts.getRawParameterValue ("mode");
+    pRoom        = apvts.getRawParameterValue ("room");
+    pWalls       = apvts.getRawParameterValue ("walls");
+    pSource      = apvts.getRawParameterValue ("source");
+    pMonitorType = apvts.getRawParameterValue ("monitorType");
+    pPairSpread  = apvts.getRawParameterValue ("pairSpread");
+
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const juce::String pfx = "mic" + juce::String (static_cast<int> (i) + 1);
+        pMicX[i]    = apvts.getRawParameterValue (pfx + "X");
+        pMicY[i]    = apvts.getRawParameterValue (pfx + "Y");
+        pMicGain[i] = apvts.getRawParameterValue (pfx + "Gain");
+    }
+
+    startTimerHz (15);
 }
 
 Modern4MicStagePad::~Modern4MicStagePad()
@@ -428,23 +535,23 @@ void Modern4MicStagePad::endDragGesture()
 Modern4MicStagePad::VisualSnapshot Modern4MicStagePad::captureSnapshot() const
 {
     VisualSnapshot s;
-    s.roomOn     = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
-    s.phaseSafe  = apvts.getRawParameterValue ("phaseAlign")->load() >= 0.5f;
-    s.mainStereo = apvts.getRawParameterValue ("mainStereo")->load() >= 0.5f;
-    s.modeIdx    = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
-    s.roomIdx    = static_cast<int> (apvts.getRawParameterValue ("room")->load());
-    s.wallsLive  = static_cast<int> (apvts.getRawParameterValue ("walls")->load());
-    s.sourceIdx  = static_cast<int> (apvts.getRawParameterValue ("source")->load());
-    s.monitorIdx = static_cast<int> (apvts.getRawParameterValue ("monitorType")->load());
+    s.roomOn     = loadP (pRoomOn) >= 0.5f;
+    s.phaseSafe  = loadP (pPhaseAlign) >= 0.5f;
+    s.mainStereo = loadP (pMainStereo) >= 0.5f;
+    s.modeIdx    = static_cast<int> (loadP (pMode));
+    s.roomIdx    = static_cast<int> (loadP (pRoom));
+    s.wallsLive  = static_cast<int> (loadP (pWalls));
+    s.sourceIdx  = static_cast<int> (loadP (pSource));
+    s.monitorIdx = static_cast<int> (loadP (pMonitorType));
     s.soloMask   = processor.getSoloMask();
-    s.pairSpread = apvts.getRawParameterValue ("pairSpread")->load();
+    s.pairSpread = loadP (pPairSpread);
 
-    s.x = { apvts.getRawParameterValue ("mic1X")->load(), apvts.getRawParameterValue ("mic2X")->load(),
-            apvts.getRawParameterValue ("mic3X")->load(), apvts.getRawParameterValue ("mic4X")->load() };
-    s.y = { apvts.getRawParameterValue ("mic1Y")->load(), apvts.getRawParameterValue ("mic2Y")->load(),
-            apvts.getRawParameterValue ("mic3Y")->load(), apvts.getRawParameterValue ("mic4Y")->load() };
-    s.g = { apvts.getRawParameterValue ("mic1Gain")->load(), apvts.getRawParameterValue ("mic2Gain")->load(),
-            apvts.getRawParameterValue ("mic3Gain")->load(), apvts.getRawParameterValue ("mic4Gain")->load() };
+    for (size_t i = 0; i < 4; ++i)
+    {
+        s.x[i] = loadP (pMicX[i]);
+        s.y[i] = loadP (pMicY[i]);
+        s.g[i] = loadP (pMicGain[i]);
+    }
     return s;
 }
 
@@ -464,7 +571,7 @@ void Modern4MicStagePad::timerCallback()
 
 void Modern4MicStagePad::setSelectedStand (int idx)
 {
-    const int modeIdx = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
+    const int modeIdx = static_cast<int> (loadP (pMode));
     int clamped = std::clamp (idx, 0, 3);
     if (modeIdx == 0 && clamped == 0)
         clamped = 1;
@@ -490,10 +597,10 @@ void Modern4MicStagePad::centerStand (int idx)
 
 juce::Point<float> Modern4MicStagePad::getStandBasePos (int idx, juce::Rectangle<float> area) const
 {
-    const juce::String pfx = "mic" + juce::String (idx + 1);
-    const float mx = apvts.getRawParameterValue (pfx + "X")->load();
-    const float my = apvts.getRawParameterValue (pfx + "Y")->load();
-    const int roomIdx = std::clamp (static_cast<int> (apvts.getRawParameterValue ("room")->load()), 0, 1);
+    const auto i = static_cast<size_t> (std::clamp (idx, 0, 3));
+    const float mx = loadP (pMicX[i]);
+    const float my = loadP (pMicY[i]);
+    const int roomIdx = std::clamp (static_cast<int> (loadP (pRoom)), 0, 1);
     const auto geom = getModernRoomGeometry (roomIdx);
 
     const float yTop  = area.getY() + area.getHeight() * geom.yTopRatio;
@@ -506,8 +613,9 @@ juce::Point<float> Modern4MicStagePad::getStandBasePos (int idx, juce::Rectangle
 
 float Modern4MicStagePad::getStandScale (int idx) const
 {
-    const float my = apvts.getRawParameterValue ("mic" + juce::String (idx + 1) + "Y")->load();
-    const int roomIdx = std::clamp (static_cast<int> (apvts.getRawParameterValue ("room")->load()), 0, 1);
+    const auto i = static_cast<size_t> (std::clamp (idx, 0, 3));
+    const float my = loadP (pMicY[i]);
+    const int roomIdx = std::clamp (static_cast<int> (loadP (pRoom)), 0, 1);
     const auto geom = getModernRoomGeometry (roomIdx);
     return juce::jmap (my, 0.0f, 1.0f, geom.minScale, geom.maxScale);
 }
@@ -525,7 +633,7 @@ juce::Rectangle<float> Modern4MicStagePad::getStandTagRect (int idx, juce::Recta
     const auto base = getStandBasePos (idx, area);
     const float sc  = getStandScale (idx);
     const float vh  = getStandVisualHeight (idx, sc);
-    const float tagW = (idx == 1) ? 128.0f : 112.0f;
+    const float tagW = (idx == 1) ? 132.0f : 112.0f;
     const float tagX = std::clamp (base.x - tagW * 0.5f, area.getX() + 4.0f, area.getRight() - tagW - 4.0f);
     const float tagY = std::max (area.getY() + 26.0f, base.y - vh - 12.0f);
     return { tagX, tagY, tagW, 15.0f };
@@ -533,7 +641,7 @@ juce::Rectangle<float> Modern4MicStagePad::getStandTagRect (int idx, juce::Recta
 
 int Modern4MicStagePad::findTargetStand (juce::Point<float> pt, juce::Rectangle<float> area, float& outMinDist, bool preferSelected) const
 {
-    const int modeIdx = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
+    const int modeIdx = static_cast<int> (loadP (pMode));
     std::uint8_t effectiveMask = processor.getSoloMask();
     if (modeIdx == 0) effectiveMask &= static_cast<std::uint8_t> (~0x01u);
     const bool anySolo = (effectiveMask != 0);
@@ -542,7 +650,7 @@ int Modern4MicStagePad::findTargetStand (juce::Point<float> pt, juce::Rectangle<
     {
         if (modeIdx == 0 && i == 0) return false;
         if (anySolo && (((effectiveMask >> i) & 0x01u) == 0)) return false;
-        return apvts.getRawParameterValue ("mic" + juce::String (i + 1) + "Gain")->load() > 0.005f;
+        return loadP (pMicGain[static_cast<size_t> (i)]) > 0.005f;
     };
 
     for (int i = 3; i >= 0; --i)
@@ -630,8 +738,8 @@ void Modern4MicStagePad::drawAmpFallback (juce::Graphics& g, float cx, float flo
 
 void Modern4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<float> area, int sourceIdx) const
 {
-    const float w = std::min (285.0f, area.getWidth() * 0.48f);
-    const float h = 142.0f;
+    const float w = std::min (292.0f, area.getWidth() * 0.49f);
+    const float h = 148.0f;
     juce::Rectangle<float> card (area.getRight() - w - 10.0f, area.getY() + 30.0f, w, h);
 
     g.setColour (juce::Colour (0xff11161e).withAlpha (0.94f));
@@ -650,33 +758,33 @@ void Modern4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
     };
 
     static const std::array<juce::String, 7> bodies {
-        "1. EP-1 Glue: Set Circuit to EP-1 Glue + Low Rec (25-45%) to lock vocals forward.\n"
-        "2. MicroShift 3D: Pull 2:SHIFT close for tight body, or push back for wide chorus.\n"
-        "3. Fresh Air: Add EQ AIR + OTT at 20-35% Mix for instant pop polish.",
+        "1. EP-1 Glue (Series): 25-45% locks vocals forward with zero phasing.\n"
+        "2. MicroShift 3D: Move 2:SHIFT X for Detune, Y for Tight/Loose.\n"
+        "3. OTT + SC FILTER ON: Protects lows (<180Hz) while adding crisp air.",
 
-        "1. Punch: Modern Dry Booth + OTT (3-Band) at 30% Mix + PAR PUNCH on Stage Mics.\n"
-        "2. Wide Kit: Enable CLOSE STEREO + open 3:FAR L / 4:FAR R in Metro / Glass.\n"
-        "3. Clean Cymbals: 4-band De-Harsh runs under the hood to keep room air silky.",
+        "1. Punch: Modern Dry Booth + OTT (SC FILTER OFF for kick weight).\n"
+        "2. Wide Kit: CLOSE STEREO ON + open 3:FAR L / 4:FAR R in Metro/Glass.\n"
+        "3. Fresh Air: Adds silky overhead sheen at 2x HQ with zero aliasing.",
 
-        "1. Organic Life: Enable MICRO-MOTION (Vocal Drift or Wide Orbit, Pre-Stage).\n"
-        "2. Stereo Depth: Use 2:SHIFT PAIR mid-back + Ping-Pong Clean synced to BPM.\n"
-        "3. Shimmer: Open EQ AIR slightly with Pop Air EQ.",
+        "1. Amp Already Used?: Choose this source (clean, no extra cab filter).\n"
+        "2. Micro-Motion: 'Wide Micro-Pan' adds mono-safe stereo width & glide.\n"
+        "3. Delay SYNC: Lock 1/8D or 1/4 to Logic BPM with auto-ducking.",
 
         "1. Studio Re-Mic: Choose Hi-Fi Reference or NS-10 in Metro / Glass.\n"
         "2. Wet Motion: Try MICRO-MOTION on 'Wet Only' to animate room air only.\n"
-        "3. Glue: Blend Modern VCA (SSL Bus) at 50-100% Mix.",
+        "3. Glue: Blend Modern VCA (SSL Bus) with Baxandall Mastering EQ.",
 
-        "1. Front Bite: EP-1 Glue + Low Rec at 35% + 1:CLOSE centered.\n"
-        "2. Double Width: Raise 2:SHIFT PAIR close/mid for effortless stereo thickness.\n"
-        "3. Clean Echo: Digital Delay Sync auto-ducks behind riffs.",
+        "1. DI / Raw Amp: Use EP-1 Glue (35%) + 1:CLOSE centered.\n"
+        "2. Instant Doubler: Move 2:SHIFT slightly off-center for static detune.\n"
+        "3. OTT / Multi: Enable SC FILTER ON to avoid inflating palm-mutes.",
 
-        "1. Wide Wall: CLOSE STEREO ON + 2:SHIFT PAIR loose + LINK 3+4 FAR mics.\n"
-        "2. Lush Space: Glass Hall on right rack with DE-MUD enabled.\n"
-        "3. Balance: Multipressor (3-Band) keeps palm-mutes and highs even.",
+        "1. Wide Wall: CLOSE STEREO ON + 2:SHIFT loose + LINK 3+4 FAR mics.\n"
+        "2. Synced Bounce: Ping-Pong Clean with SYNC ON (1/8 or 1/8D).\n"
+        "3. Balance: Pop Air EQ cleans low-mids automatically when boosting Low.",
 
-        "1. Sub Core: EP-1 Glue + Low Rec keeps low-end intact while focusing mids.\n"
-        "2. Safe Width: 2:SHIFT PAIR auto-protects subs below 360 Hz.\n"
-        "3. Tightness: Multipressor (3-Band) + SC FILTER ON."
+        "1. Sub Core: EP-1 Glue + Low Rec focuses pick/mids while keeping subs.\n"
+        "2. Safe Width: 2:SHIFT auto-protects subs below 360 Hz.\n"
+        "3. Full Low-End: Keep SC FILTER OFF in OTT/Multipressor for weight."
     };
 
     const size_t idx = static_cast<size_t> (std::clamp (sourceIdx, 0, 6));
@@ -693,16 +801,18 @@ void Modern4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
 
 void Modern4MicStagePad::paint (juce::Graphics& g)
 {
+    g.fillAll (juce::Colour (0xff161b23));
+
     auto area = getLocalBounds().toFloat().reduced (2.0f);
-    const bool roomIsOn   = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
-    const int modeIdx     = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
-    const int roomIdx     = std::clamp (static_cast<int> (apvts.getRawParameterValue ("room")->load()), 0, 1);
-    const int wallsLive   = static_cast<int> (apvts.getRawParameterValue ("walls")->load());
-    const int sourceIdx   = static_cast<int> (apvts.getRawParameterValue ("source")->load());
-    const int monitorIdx  = static_cast<int> (apvts.getRawParameterValue ("monitorType")->load());
-    const bool phaseOk    = apvts.getRawParameterValue ("phaseAlign")->load() >= 0.5f;
-    const bool mainStereo = apvts.getRawParameterValue ("mainStereo")->load() >= 0.5f;
-    const float pairW     = apvts.getRawParameterValue ("pairSpread")->load();
+    const bool roomIsOn   = loadP (pRoomOn) >= 0.5f;
+    const int modeIdx     = static_cast<int> (loadP (pMode));
+    const int roomIdx     = std::clamp (static_cast<int> (loadP (pRoom)), 0, 1);
+    const int wallsLive   = static_cast<int> (loadP (pWalls));
+    const int sourceIdx   = static_cast<int> (loadP (pSource));
+    const int monitorIdx  = static_cast<int> (loadP (pMonitorType));
+    const bool phaseOk    = loadP (pPhaseAlign) >= 0.5f;
+    const bool mainStereo = loadP (pMainStereo) >= 0.5f;
+    const float pairW     = loadP (pPairSpread);
 
     juce::Path clip;
     clip.addRoundedRectangle (area, 6.0f);
@@ -806,9 +916,7 @@ void Modern4MicStagePad::paint (juce::Graphics& g)
 
     if (linkFarMics && roomIsOn)
     {
-        const float g3 = apvts.getRawParameterValue ("mic3Gain")->load();
-        const float g4 = apvts.getRawParameterValue ("mic4Gain")->load();
-        if (g3 > 0.005f && g4 > 0.005f)
+        if (loadP (pMicGain[2]) > 0.005f && loadP (pMicGain[3]) > 0.005f)
         {
             const auto p3 = getStandBasePos (2, area);
             const auto p4 = getStandBasePos (3, area);
@@ -821,9 +929,7 @@ void Modern4MicStagePad::paint (juce::Graphics& g)
     std::array<int, 4> order { 0, 1, 2, 3 };
     std::sort (order.begin(), order.end(), [this] (int a, int b)
     {
-        const float ya = apvts.getRawParameterValue ("mic" + juce::String (a + 1) + "Y")->load();
-        const float yb = apvts.getRawParameterValue ("mic" + juce::String (b + 1) + "Y")->load();
-        return ya < yb;
+        return loadP (pMicY[static_cast<size_t> (a)]) < loadP (pMicY[static_cast<size_t> (b)]);
     });
 
     static const std::array<juce::String, 4> baseNames { "CLOSE", "SHIFT PAIR", "FAR L", "FAR R" };
@@ -841,7 +947,8 @@ void Modern4MicStagePad::paint (juce::Graphics& g)
 
     for (int idx : order)
     {
-        const float gain = apvts.getRawParameterValue ("mic" + juce::String (idx + 1) + "Gain")->load();
+        const auto uIdx  = static_cast<size_t> (idx);
+        const float gain = loadP (pMicGain[uIdx]);
         const bool mutedBySolo   = anySolo && (((effectiveMask >> idx) & 0x01u) == 0);
         const bool mutedByReverb = (modeIdx == 0 && idx == 0);
 
@@ -851,10 +958,10 @@ void Modern4MicStagePad::paint (juce::Graphics& g)
         const auto base   = getStandBasePos (idx, area);
         const float sc    = getStandScale (idx);
         const float vh    = getStandVisualHeight (idx, sc);
-        const float my    = apvts.getRawParameterValue ("mic" + juce::String (idx + 1) + "Y")->load();
+        const float my    = loadP (pMicY[uIdx]);
         const float distM = juce::jmap (my, 0.0f, 1.0f, 0.55f, roomD * 0.72f);
         const float alpha = stageAlpha;
-        const auto col    = cols[static_cast<size_t> (idx)];
+        const auto col    = cols[uIdx];
         const bool active = (idx == selectedStand || idx == hoveredStand) && roomIsOn;
 
         const float haloRx = (active ? 24.0f : 18.0f) * sc;
@@ -901,7 +1008,7 @@ void Modern4MicStagePad::paint (juce::Graphics& g)
             g.setOpacity (1.0f);
         }
 
-        juce::String tag = juce::String (idx + 1) + ":" + baseNames[static_cast<size_t> (idx)];
+        juce::String tag = juce::String (idx + 1) + ":" + baseNames[uIdx];
         if (idx == 0 && mainStereo) tag += " XY";
         else if (idx == 1)          tag += (my < 0.45f ? " TIGHT" : " LOOSE");
         tag += " " + juce::String (distM, 1) + "m";
@@ -918,27 +1025,36 @@ void Modern4MicStagePad::paint (juce::Graphics& g)
     if (roomIsOn)
     {
         const int hudStand = (modeIdx == 0 && selectedStand == 0) ? 1 : selectedStand;
-        const juce::String selPfx = "mic" + juce::String (hudStand + 1);
-        const float selX = apvts.getRawParameterValue (selPfx + "X")->load();
-        const float selY = apvts.getRawParameterValue (selPfx + "Y")->load();
+        const auto uHud = static_cast<size_t> (hudStand);
+        const float selX = loadP (pMicX[uHud]);
+        const float selY = loadP (pMicY[uHud]);
         const float selDist = juce::jmap (selY, 0.0f, 1.0f, 0.55f, roomD * 0.72f);
 
-        juce::String panStr = "CENTER (0.00)";
-        if (selX < -0.02f) panStr = juce::String (std::abs (selX) * 100.0f, 0) + "% L";
-        else if (selX > 0.02f) panStr = juce::String (selX * 100.0f, 0) + "% R";
+        juce::String infoLine;
+        if (hudStand == 1)
+        {
+            const float detuneCents = juce::jmap (std::clamp (std::abs (selX), 0.0f, 1.0f), 0.0f, 1.0f, 4.5f, 15.5f);
+            infoLine = (selY < 0.45f ? "TIGHT  |  DETUNE +/-" : "LOOSE  |  DETUNE +/-") + juce::String (detuneCents, 1) + "c";
+        }
+        else
+        {
+            juce::String panStr = "CENTER (0.00)";
+            if (selX < -0.02f) panStr = juce::String (std::abs (selX) * 100.0f, 0) + "% L";
+            else if (selX > 0.02f) panStr = juce::String (selX * 100.0f, 0) + "% R";
+            infoLine = "DIST: " + juce::String (selDist, 1) + "m  |  PAN: " + panStr;
+        }
 
-        juce::Rectangle<float> hud (area.getRight() - 196.0f, area.getBottom() - 42.0f, 188.0f, 35.0f);
+        juce::Rectangle<float> hud (area.getRight() - 200.0f, area.getBottom() - 42.0f, 192.0f, 35.0f);
         g.setColour (juce::Colour (0xff0e131b).withAlpha (0.88f));
         g.fillRoundedRectangle (hud, 4.0f);
-        g.setColour (cols[static_cast<size_t> (hudStand)].withAlpha (0.85f));
+        g.setColour (cols[uHud].withAlpha (0.85f));
         g.drawRoundedRectangle (hud, 4.0f, 1.0f);
 
         g.setFont (juce::Font (juce::FontOptions (8.5f).withStyle ("Bold")));
-        g.drawText ("SELECTED: " + juce::String (hudStand + 1) + ":" + baseNames[static_cast<size_t> (hudStand)],
+        g.drawText ("SELECTED: " + juce::String (hudStand + 1) + ":" + baseNames[uHud],
                     hud.reduced (7.0f, 3.0f).removeFromTop (14.0f), juce::Justification::centredLeft);
         g.setColour (juce::Colour (0xffdce8f4));
-        g.drawText ("DIST: " + juce::String (selDist, 1) + "m  |  PAN: " + panStr,
-                    hud.reduced (7.0f, 3.0f).removeFromBottom (14.0f), juce::Justification::centredLeft);
+        g.drawText (infoLine, hud.reduced (7.0f, 3.0f).removeFromBottom (14.0f), juce::Justification::centredLeft);
     }
 
     if (showTipsOverlay)
@@ -1045,7 +1161,7 @@ void Modern4MicStagePad::mouseUp (const juce::MouseEvent& e)
 
 void Modern4MicStagePad::updateStandFromBasePoint (int idx, juce::Point<float> targetBase, juce::Rectangle<float> area)
 {
-    const int roomIdx = std::clamp (static_cast<int> (apvts.getRawParameterValue ("room")->load()), 0, 1);
+    const int roomIdx = std::clamp (static_cast<int> (loadP (pRoom)), 0, 1);
     const auto geom = getModernRoomGeometry (roomIdx);
 
     const float yTop = area.getY() + area.getHeight() * geom.yTopRatio;
@@ -1077,8 +1193,13 @@ void Modern4MicStagePad::updateStandFromBasePoint (int idx, juce::Point<float> t
 ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p), vuMeter (p), roomPad (p)
 {
+    setOpaque (true);
     setLookAndFeel (&modernLAF);
     setSize (1260, 790);
+
+    pMode        = audioProcessor.apvts.getRawParameterValue ("mode");
+    pChamberType = audioProcessor.apvts.getRawParameterValue ("chamberType");
+    pDelaySync   = audioProcessor.apvts.getRawParameterValue ("delaySync");
 
     addAndMakeVisible (vuMeter);
     addAndMakeVisible (roomPad);
@@ -1097,7 +1218,7 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
         "04. Modern Pop/Rock Drums (OTT Punch)",
         "05. Dry Booth - Tight Electronic Drums",
         "06. Guitar / Piano / Synth - Wide Glass Room",
-        "07. Synth Pad - Micro-Motion Wide Orbit",
+        "07. Synth Pad - Micro-Motion Wide Micro-Pan",
         "08. Modern Guitar Cab Mono - Tight Focus",
         "09. Stereo Guitar Wall - MicroShift + Ping-Pong",
         "10. Modern Bass Rig - Clean Sub + EP-1",
@@ -1142,7 +1263,6 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     };
     addAndMakeVisible (expandStageBtn);
 
-    // Solo Multiple + Solo al unisono cuando LINK 3+4 esta activo
     auto setupSolo = [this] (juce::TextButton& b, int idx)
     {
         b.setClickingTogglesState (true);
@@ -1176,6 +1296,7 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     addAndMakeVisible (roomDeMudBtn);
     addAndMakeVisible (mainStereoBtn);
     addAndMakeVisible (roomOnBtn);
+    addAndMakeVisible (delaySyncBtn);
     addAndMakeVisible (chamberOnBtn);
     addAndMakeVisible (eqOnBtn);
     addAndMakeVisible (compOnBtn);
@@ -1201,13 +1322,11 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     irNameLbl.setFont (juce::Font (juce::FontOptions (9.4f).withStyle ("Bold")));
     addAndMakeVisible (irNameLbl);
 
-    // Header combos (sobre fondo oscuro)
     setupCombo (modeBox,        { "Reverb", "Modern Stage" }, modeLbl, "MODE", false);
     setupCombo (chainBox,       { "EQ-Comp -> Stage / FX", "Comp-EQ -> Stage / FX", "Stage -> EQ-Comp -> FX", "Stage -> Comp-EQ -> FX", "Stage / FX -> Comp-EQ" }, chainLbl, "ROUTING", false);
 
-    // Paneles titanio claro (etiquetas en grafito oscuro)
     setupCombo (motionRouteBox, { "Pre-Stage", "Post-Stage", "Wet Only" }, motionRouteLbl, "ROUTING", true);
-    setupCombo (motionModeBox,  { "Vocal Drift", "Wide Orbit", "Subtle AM+FM" }, motionModeLbl, "MOTION MODE", true);
+    setupCombo (motionModeBox,  { "Vocal Drift", "Wide Micro-Pan", "Orbit AM+FM" }, motionModeLbl, "MOTION MODE", true);
     setupCombo (sourceBox,      { "Vocals", "Drums", "Guitar / Piano / Synth", "Monitors", "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)" }, sourceLbl, "STAGE SOURCE", true);
     setupCombo (monitorBox,     { "Hi-Fi Reference", "NS-10 Nearfield", "Club Sub-Monitor" }, monitorLbl, "MONITOR", true);
     setupCombo (roomBox,        { "Metro / Glass", "Modern Dry Booth" }, roomLbl, "MODERN ROOM", true);
@@ -1230,7 +1349,6 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     setupKnob (inGainSlider,      inGainLbl,      "INPUT",     true);
     setupKnob (glueDriveSlider,   glueDriveLbl,   "GLUE",      true);
 
-    // Controles de atriles (sobre barra oscura del centro)
     setupStandKnob (mic1GainSlider, mic1SelBtn, "1: CLOSE", 0);
     setupStandKnob (mic2GainSlider, mic2SelBtn, "2: SHIFT", 1);
     setupStandKnob (mic3GainSlider, mic3SelBtn, "3: FAR L", 2);
@@ -1285,7 +1403,7 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
 
     setupKnob (chMixSlider,     chMixLbl,     "SEND",      true);
     setupKnob (chDecaySlider,   chDecayLbl,   "FEEDBACK",  true);
-    setupKnob (chPreSlider,     chPreLbl,     "TIME (ms)", true);
+    setupKnob (chPreSlider,     chPreLbl,     "NOTE",      true);
     setupKnob (chWidthSlider,   chWidthLbl,   "WIDTH",     true);
 
     setupKnob (eqHpfSlider,     eqHpfLbl,     "HPF",  true);
@@ -1307,6 +1425,7 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     roomDeMudAtt  = std::make_unique<ButtonAtt> (v, "roomDeMud", roomDeMudBtn);
     mainStereoAtt = std::make_unique<ButtonAtt> (v, "mainStereo", mainStereoBtn);
     roomOnAtt     = std::make_unique<ButtonAtt> (v, "roomOn", roomOnBtn);
+    delaySyncAtt  = std::make_unique<ButtonAtt> (v, "delaySync", delaySyncBtn);
     chamberOnAtt  = std::make_unique<ButtonAtt> (v, "chamberOn", chamberOnBtn);
     eqOnAtt       = std::make_unique<ButtonAtt> (v, "eqOn", eqOnBtn);
     compOnAtt     = std::make_unique<ButtonAtt> (v, "compOn", compOnBtn);
@@ -1372,8 +1491,23 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     chMixAtt       = std::make_unique<SliderAtt> (v, "chamberMix", chMixSlider);
     chDecayAtt     = std::make_unique<SliderAtt> (v, "chamberDecay", chDecaySlider);
     chPreAtt       = std::make_unique<SliderAtt> (v, "chamberPreDelay", chPreSlider);
-    chPreSlider.textFromValueFunction = [] (double val) { return juce::String (static_cast<int> (std::round (val))) + " ms"; };
-    chPreSlider.updateText();
+
+    // Muestra figura musical ("1/8D", "1/4", etc.) cuando SYNC esta ON en modo Delay, o "ms" en modo libre / Plate / Hall
+    chPreSlider.textFromValueFunction = [this] (double val)
+    {
+        const int chIdx = pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 0;
+        const bool isDelay = (chIdx == 0 || chIdx == 1);
+        const bool syncOn  = pDelaySync != nullptr && (pDelaySync->load (std::memory_order_relaxed) >= 0.5f);
+        if (isDelay && syncOn)
+        {
+            const int divIdx = ModernDelayAndChamber::getSyncDivisionIndex (static_cast<float> (val));
+            return juce::String (ModernDelayAndChamber::getSyncDivisionName (divIdx));
+        }
+        const int msVal = isDelay
+            ? std::clamp (static_cast<int> (std::round (val)), 20, 600)
+            : std::clamp (static_cast<int> (std::round (val)), 0, 180);
+        return juce::String (msVal) + " ms";
+    };
 
     chWidthAtt     = std::make_unique<SliderAtt> (v, "chamberWidth", chWidthSlider);
     eqHpfAtt       = std::make_unique<SliderAtt> (v, "eqHpf", eqHpfSlider);
@@ -1387,9 +1521,10 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     outGainAtt     = std::make_unique<SliderAtt> (v, "outputGain", outGainSlider);
 
     updateSoloButtonsUI();
-    updateModeVisuals (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("mode")->load()));
-    updateRightRackLabels (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("chamberType")->load()));
-    startTimerHz (15);
+    updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
+    updateRightRackLabels (pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 0,
+                           pDelaySync != nullptr && pDelaySync->load (std::memory_order_relaxed) >= 0.5f);
+    startTimerHz (12);
 }
 
 ShangriLabModernEditor::~ShangriLabModernEditor()
@@ -1425,13 +1560,14 @@ void ShangriLabModernEditor::timerCallback()
     if (hqState != lastHqBtnState)
         updateHqModeButtonText();
 
-    const int modeIdx = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("mode")->load());
+    const int modeIdx = pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1;
     if (modeIdx != lastModeIdx)
         updateModeVisuals (modeIdx);
 
-    const int chIdx = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("chamberType")->load());
-    if (chIdx != lastChamberTypeIdx)
-        updateRightRackLabels (chIdx);
+    const int chIdx = pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 0;
+    const bool syncState = pDelaySync != nullptr && (pDelaySync->load (std::memory_order_relaxed) >= 0.5f);
+    if (chIdx != lastChamberTypeIdx || syncState != lastDelaySyncState)
+        updateRightRackLabels (chIdx, syncState);
 
     const auto curIrName = audioProcessor.getLoadedIRName();
     if (curIrName != lastIrName)
@@ -1444,15 +1580,21 @@ void ShangriLabModernEditor::timerCallback()
 void ShangriLabModernEditor::updateHqModeButtonText()
 {
     lastHqBtnState = hqModeBtn.getToggleState();
-    hqModeBtn.setButtonText (lastHqBtnState ? "MIXING 4x HQ" : "TRACKING 0ms");
+    hqModeBtn.setButtonText (lastHqBtnState ? "MIXING 2x HQ" : "TRACKING 0ms");
 }
 
-void ShangriLabModernEditor::updateRightRackLabels (int chamberIdx)
+void ShangriLabModernEditor::updateRightRackLabels (int chamberIdx, bool syncOn)
 {
     lastChamberTypeIdx = chamberIdx;
+    lastDelaySyncState = syncOn;
+
     const bool isDelayMode = (chamberIdx == 0 || chamberIdx == 1);
+    delaySyncBtn.setEnabled (isDelayMode);
+    delaySyncBtn.setAlpha (isDelayMode ? 1.0f : 0.35f);
+
     chDecayLbl.setText (isDelayMode ? "FEEDBACK" : "DECAY", juce::dontSendNotification);
-    chPreLbl.setText   (isDelayMode ? "TIME (ms)" : "PRE-DELAY", juce::dontSendNotification);
+    chPreLbl.setText   (isDelayMode ? (syncOn ? "NOTE (SYNC)" : "TIME (ms)") : "PRE-DELAY", juce::dontSendNotification);
+    chPreSlider.updateText();
 }
 
 void ShangriLabModernEditor::updateModeVisuals (int modeIdx)
@@ -1543,10 +1685,11 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
     setParam ("preampCircuit", 0.0f);
     setParam ("glueDrive", 0.25f);
     setParam ("chamberOn", 1.0f);
+    setParam ("delaySync", 1.0f);
     setParam ("chamberType", 0.0f);
     setParam ("chamberMix", 0.16f);
     setParam ("chamberDecay", 0.48f);
-    setParam ("chamberPreDelay", 250.0f);
+    setParam ("chamberPreDelay", 350.0f); // 1/4 en SYNC
     setParam ("chamberWidth", 1.0f);
     setParam ("parCompOn", 0.0f);
     setParam ("parCompAmt", 0.35f);
@@ -1569,14 +1712,14 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
 
     switch (idx)
     {
-        case 0: // 01. Pop Lead Vocal (EP-1 Glue + Fresh Air)
+        case 0: // 01. Pop Lead Vocal (EP-1 Glue + Fresh Air + SC FILTER Vocal Focus)
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 0.0f); setParam ("motionRate", 0.28f); setParam ("motionDepth", 0.22f);
+            setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 0.0f); setParam ("motionRate", 0.28f); setParam ("motionDepth", 0.35f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.38f);
             setMics (0.0f, 0.14f, 1.0f, 0.0f, 0.30f, 0.24f, -0.58f, 0.76f, 0.14f, 0.58f, 0.76f, 0.14f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.45f); setParam ("chamberPreDelay", 250.0f);
-            setParam ("eqType", 2.0f); setParam ("eqHpf", 88.0f); setParam ("eqHigh", 1.5f); setParam ("eqAir", 0.36f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.28f);
+            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.45f); setParam ("chamberPreDelay", 350.0f);
+            setParam ("eqType", 2.0f); setParam ("eqHpf", 88.0f); setParam ("eqHigh", 1.5f); setParam ("eqAir", 0.38f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.28f); setParam ("compScFilter", 1.0f);
             break;
 
         case 1: // 02. Modern Dry Booth - Intimate Pop Vocal
@@ -1584,27 +1727,27 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.34f);
             setMics (0.0f, 0.12f, 1.02f, 0.0f, 0.24f, 0.18f, -0.45f, 0.68f, 0.0f, 0.45f, 0.68f, 0.0f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.52f); setParam ("chamberPreDelay", 22.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 92.0f); setParam ("eqAir", 0.28f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.65f);
+            setParam ("eqType", 0.0f); setParam ("eqHpf", 92.0f); setParam ("eqAir", 0.30f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.65f); setParam ("compScFilter", 1.0f);
             break;
 
         case 2: // 03. Vocal Wide Chorus (MicroShift Loose)
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 2.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.42f); setParam ("motionDepth", 0.40f);
+            setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.42f); setParam ("motionDepth", 0.48f);
             setParam ("pairSpread", 1.35f);
-            setMics (0.0f, 0.18f, 0.85f, 0.0f, 0.82f, 0.56f, -0.78f, 0.84f, 0.32f, 0.78f, 0.84f, 0.32f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.58f); setParam ("chamberPreDelay", 375.0f);
-            setParam ("eqType", 2.0f); setParam ("eqHpf", 110.0f); setParam ("eqAir", 0.45f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.34f);
+            setMics (0.0f, 0.18f, 0.85f, 0.45f, 0.82f, 0.56f, -0.78f, 0.84f, 0.32f, 0.78f, 0.84f, 0.32f);
+            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.58f); setParam ("chamberPreDelay", 250.0f); // 1/8D
+            setParam ("eqType", 2.0f); setParam ("eqHpf", 110.0f); setParam ("eqAir", 0.46f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.34f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 3: // 04. Modern Pop/Rock Drums (OTT Punch)
+        case 3: // 04. Modern Pop/Rock Drums (OTT Punch — SC FILTER OFF para peso)
             setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.28f);
             setMics (0.0f, 0.20f, 0.95f, 0.0f, 0.50f, 0.45f, -0.74f, 0.82f, 0.40f, 0.74f, 0.82f, 0.40f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 3.0f); setParam ("eqLow", 1.8f); setParam ("eqHigh", 1.4f); setParam ("eqAir", 0.18f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("compMix", 0.32f);
+            setParam ("eqType", 3.0f); setParam ("eqLow", 1.8f); setParam ("eqHigh", 1.4f); setParam ("eqAir", 0.20f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("compMix", 0.32f); setParam ("compScFilter", 0.0f);
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.38f);
             break;
 
@@ -1613,25 +1756,25 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.24f);
             setMics (0.0f, 0.16f, 1.0f, 0.0f, 0.36f, 0.32f, -0.52f, 0.70f, 0.16f, 0.52f, 0.70f, 0.16f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 0.0f); setParam ("eqLow", 1.5f); setParam ("eqAir", 0.20f);
+            setParam ("eqType", 0.0f); setParam ("eqLow", 1.5f); setParam ("eqAir", 0.22f);
             setParam ("compType", 2.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.80f);
             break;
 
         case 5: // 06. Guitar / Piano / Synth - Wide Glass Room
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 0.0f); setParam ("motionRate", 0.32f); setParam ("motionDepth", 0.28f);
+            setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.32f); setParam ("motionDepth", 0.40f);
             setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.22f);
-            setMics (0.0f, 0.24f, 0.92f, 0.0f, 0.62f, 0.44f, -0.72f, 0.82f, 0.36f, 0.72f, 0.82f, 0.36f);
+            setMics (0.0f, 0.24f, 0.92f, 0.30f, 0.62f, 0.44f, -0.72f, 0.82f, 0.36f, 0.72f, 0.82f, 0.36f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.76f); setParam ("chamberPreDelay", 26.0f);
-            setParam ("eqType", 1.0f); setParam ("eqAir", 0.30f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.55f);
+            setParam ("eqType", 1.0f); setParam ("eqAir", 0.32f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 6: // 07. Synth Pad - Micro-Motion Wide Orbit
+        case 6: // 07. Synth Pad - Micro-Motion Wide Micro-Pan
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 1.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.52f); setParam ("motionDepth", 0.68f);
+            setParam ("motionOn", 1.0f); setParam ("motionRouting", 1.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.48f); setParam ("motionDepth", 0.72f);
             setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.18f);
-            setMics (0.0f, 0.30f, 0.82f, 0.0f, 0.86f, 0.55f, -0.84f, 0.88f, 0.45f, 0.84f, 0.88f, 0.45f);
+            setMics (0.0f, 0.30f, 0.82f, 0.55f, 0.86f, 0.55f, -0.84f, 0.88f, 0.45f, 0.84f, 0.88f, 0.45f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.88f); setParam ("chamberPreDelay", 35.0f);
             setParam ("eqType", 2.0f); setParam ("eqAir", 0.42f);
             setParam ("compType", 0.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.24f);
@@ -1640,44 +1783,44 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
         case 7: // 08. Modern Guitar Cab Mono - Tight Focus
             setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.38f);
-            setMics (0.05f, 0.14f, 1.04f, 0.0f, 0.32f, 0.34f, -0.56f, 0.72f, 0.14f, 0.56f, 0.72f, 0.14f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.40f); setParam ("chamberPreDelay", 250.0f);
-            setParam ("eqType", 0.0f); setParam ("eqMid", 1.4f); setParam ("eqAir", 0.16f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.55f);
+            setMics (0.05f, 0.14f, 1.04f, 0.25f, 0.32f, 0.34f, -0.56f, 0.72f, 0.14f, 0.56f, 0.72f, 0.14f);
+            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.40f); setParam ("chamberPreDelay", 150.0f); // 1/8
+            setParam ("eqType", 0.0f); setParam ("eqMid", 1.4f); setParam ("eqAir", 0.18f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
             break;
 
         case 8: // 09. Stereo Guitar Wall - MicroShift + Ping-Pong
             setParam ("chainOrder", 2.0f); setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.30f); setParam ("pairSpread", 1.30f);
-            setMics (0.0f, 0.20f, 0.94f, 0.0f, 0.76f, 0.50f, -0.80f, 0.84f, 0.36f, 0.80f, 0.84f, 0.36f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.56f); setParam ("chamberPreDelay", 375.0f);
-            setParam ("eqType", 2.0f); setParam ("eqAir", 0.25f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.50f);
+            setMics (0.0f, 0.20f, 0.94f, 0.50f, 0.76f, 0.50f, -0.80f, 0.84f, 0.36f, 0.80f, 0.84f, 0.36f);
+            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.56f); setParam ("chamberPreDelay", 250.0f); // 1/8D
+            setParam ("eqType", 2.0f); setParam ("eqAir", 0.28f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.50f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 9: // 10. Modern Bass Rig - Clean Sub + EP-1
+        case 9: // 10. Modern Bass Rig - Clean Sub + EP-1 (SC FILTER OFF para peso total)
             setParam ("chainOrder", 2.0f); setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomAirTail", 0.18f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.40f);
             setMics (0.0f, 0.15f, 1.05f, 0.0f, 0.28f, 0.22f, -0.48f, 0.70f, 0.0f, 0.48f, 0.70f, 0.0f);
             setParam ("chamberOn", 0.0f);
             setParam ("eqType", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqHpf", 32.0f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.80f); setParam ("compScFilter", 1.0f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.80f); setParam ("compScFilter", 0.0f);
             break;
 
         case 10: // 11. Hi-Fi Reference Monitors - Studio Re-Mic
             setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 2.0f); setParam ("motionMode", 0.0f); setParam ("motionRate", 0.25f); setParam ("motionDepth", 0.30f);
+            setParam ("motionOn", 1.0f); setParam ("motionRouting", 2.0f); setParam ("motionMode", 0.0f); setParam ("motionRate", 0.25f); setParam ("motionDepth", 0.35f);
             setMics (0.0f, 0.22f, 0.96f, 0.0f, 0.52f, 0.38f, -0.66f, 0.80f, 0.28f, 0.66f, 0.80f, 0.28f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.14f); setParam ("chamberPreDelay", 24.0f);
-            setParam ("eqType", 1.0f); setParam ("eqAir", 0.18f);
+            setParam ("eqType", 1.0f); setParam ("eqAir", 0.22f);
             setParam ("compType", 2.0f); setParam ("compThresh", -14.0f); setParam ("compMix", 0.75f);
             break;
 
         case 11: // 12. Glass Hall - 100% Wet Modern Reverb Bus
             setParam ("mode", 0.0f); setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f); setParam ("roomAirTail", 0.72f);
-            setMics (0.0f, 0.18f, 0.0f, 0.0f, 0.68f, 0.60f, -0.80f, 0.86f, 0.66f, 0.80f, 0.86f, 0.66f);
+            setMics (0.0f, 0.18f, 0.0f, 0.35f, 0.68f, 0.60f, -0.80f, 0.86f, 0.66f, 0.80f, 0.86f, 0.66f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.36f); setParam ("chamberDecay", 0.86f); setParam ("chamberPreDelay", 28.0f);
-            setParam ("eqOn", 1.0f); setParam ("eqHpf", 150.0f); setParam ("eqAir", 0.30f); setParam ("compOn", 0.0f);
+            setParam ("eqOn", 1.0f); setParam ("eqHpf", 150.0f); setParam ("eqAir", 0.32f); setParam ("compOn", 0.0f);
             break;
 
         default: break;
@@ -1708,7 +1851,7 @@ void ShangriLabModernEditor::openIRFileChooser()
 void ShangriLabModernEditor::setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text, bool onLightPanel)
 {
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 15);
+    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 15);
     slider.setNumDecimalPlacesToDisplay (2);
     slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff171c24));
     slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xffedf4fc));
@@ -1717,7 +1860,7 @@ void ShangriLabModernEditor::setupKnob (juce::Slider& slider, juce::Label& label
 
     label.setText (text, juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);
-    label.setColour (juce::Label::textColourId, onLightPanel ? juce::Colour (0xff1a2028) : juce::Colour (0xff90d8ff));
+    label.setColour (juce::Label::textColourId, onLightPanel ? juce::Colour (0xff151a22) : juce::Colour (0xff90d8ff));
     label.setFont (juce::Font (juce::FontOptions (9.0f).withStyle ("Bold")));
     addAndMakeVisible (label);
 }
@@ -1746,7 +1889,7 @@ void ShangriLabModernEditor::setupCombo (juce::ComboBox& box, const juce::String
 
     label.setText (text, juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centredLeft);
-    label.setColour (juce::Label::textColourId, onLightPanel ? juce::Colour (0xff1f2630) : juce::Colour (0xffb5c7db));
+    label.setColour (juce::Label::textColourId, onLightPanel ? juce::Colour (0xff181e27) : juce::Colour (0xffb5c7db));
     label.setFont (juce::Font (juce::FontOptions (8.8f).withStyle ("Bold")));
     addAndMakeVisible (label);
 }
@@ -1764,19 +1907,19 @@ void ShangriLabModernEditor::rebuildBackgroundCache()
 
     auto bounds = getLocalBounds();
 
-    // Chasis exterior en grafito anodizado oscuro
-    juce::ColourGradient chassisBg (juce::Colour (0xff202630), 0.0f, 0.0f,
-                                    juce::Colour (0xff11151b), 0.0f, static_cast<float> (h), false);
+    // Chasis exterior en grafito anodizado oscuro con gradiente suave
+    juce::ColourGradient chassisBg (juce::Colour (0xff232933), 0.0f, 0.0f,
+                                    juce::Colour (0xff0f1319), 0.0f, static_cast<float> (h), false);
     g.setGradientFill (chassisBg);
     g.fillRect (bounds);
 
     auto drawSideRail = [&] (juce::Rectangle<int> r)
     {
-        juce::ColourGradient rail (juce::Colour (0xff28303b), static_cast<float> (r.getX()), 0.0f,
-                                   juce::Colour (0xff0e1218), static_cast<float> (r.getRight()), 0.0f, false);
+        juce::ColourGradient rail (juce::Colour (0xff2a323e), static_cast<float> (r.getX()), 0.0f,
+                                   juce::Colour (0xff0d1117), static_cast<float> (r.getRight()), 0.0f, false);
         g.setGradientFill (rail);
         g.fillRect (r);
-        g.setColour (juce::Colour (0xff4e5c70).withAlpha (0.35f));
+        g.setColour (juce::Colour (0xff526074).withAlpha (0.35f));
         g.drawVerticalLine (r.getX() + 1, 0.0f, static_cast<float> (h));
         g.drawVerticalLine (r.getRight() - 2, 0.0f, static_cast<float> (h));
     };
@@ -1785,22 +1928,36 @@ void ShangriLabModernEditor::rebuildBackgroundCache()
 
     // Header oscuro Hi-Fi
     auto header = bounds.removeFromTop (68);
-    g.setColour (juce::Colour (0xff12171f));
+    juce::ColourGradient hdrGrad (juce::Colour (0xff171d26), 0.0f, 0.0f,
+                                  juce::Colour (0xff0e1218), 0.0f, 68.0f, false);
+    g.setGradientFill (hdrGrad);
     g.fillRect (header);
     g.setColour (juce::Colour (0xff48aef7).withAlpha (0.55f));
     g.drawHorizontalLine (header.getBottom() - 1, static_cast<float> (header.getX()), static_cast<float> (header.getRight()));
 
-    // Titulo vectorial luminoso SHANGRI-LAB MODERN
-    g.setFont (juce::Font (juce::FontOptions (22.0f).withStyle ("Bold")));
-    g.setColour (juce::Colour (0xff6cc6ff).withAlpha (0.28f));
-    g.drawText ("SHANGRI-LAB MODERN", header.reduced (14, 7).removeFromTop (28).translated (0, 1), juce::Justification::centredLeft);
-    g.setColour (juce::Colour (0xfff4f9ff));
-    g.drawText ("SHANGRI-LAB MODERN", header.reduced (14, 7).removeFromTop (28), juce::Justification::centredLeft);
+    // Titulo SHANGRI-LAB MODERN estilo referencia: ancho elegante + tracking + glow azul hielo multicapa
+    {
+        juce::Font titleFont (juce::FontOptions (21.5f).withStyle ("Bold"));
+        titleFont.setHorizontalScale (1.16f);
+        titleFont.setExtraKerningFactor (0.06f);
+        g.setFont (titleFont);
 
-    g.setColour (juce::Colour (0xff78c8ff));
-    g.setFont (juce::Font (juce::FontOptions (9.1f).withStyle ("Bold")));
+        const auto titleRect = juce::Rectangle<int> (header.getX() + 14, header.getY() + 8, 360, 28);
+        g.setColour (juce::Colour (0xff4cb8ff).withAlpha (0.16f));
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (0, 2),  juce::Justification::centredLeft);
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (0, -1), juce::Justification::centredLeft);
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (2, 0),  juce::Justification::centredLeft);
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (-2, 0), juce::Justification::centredLeft);
+        g.setColour (juce::Colour (0xff90dcff).withAlpha (0.34f));
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (0, 1),  juce::Justification::centredLeft);
+        g.setColour (juce::Colour (0xfff2f9ff));
+        g.drawText ("SHANGRI-LAB MODERN", titleRect, juce::Justification::centredLeft);
+    }
+
+    g.setColour (juce::Colour (0xff78c8ff).withAlpha (0.90f));
+    g.setFont (juce::Font (juce::FontOptions (8.9f).withStyle ("Bold")));
     g.drawText ("HI-FI MODERN ROOMS  |  3D MICROSHIFT STAGE  |  EP-1 GLUE & OTT",
-                header.reduced (14, 0).withTrimmedTop (39), juce::Justification::centredLeft);
+                juce::Rectangle<int> (header.getX() + 15, header.getY() + 42, 355, 16), juce::Justification::centredLeft);
 
     // Barra de presets oscura
     auto presetBar = bounds.removeFromTop (32);
@@ -1809,36 +1966,49 @@ void ShangriLabModernEditor::rebuildBackgroundCache()
     g.setColour (juce::Colour (0xff3c4859));
     g.drawHorizontalLine (presetBar.getBottom() - 1, static_cast<float> (presetBar.getX()), static_cast<float> (presetBar.getRight()));
 
-    // Paneles de Titanio / Aluminio Cepillado Claro (como la simulacion aprobada)
+    // Paneles de Titanio Cepillado con gradiente diagonal de luz metalica (como la referencia!)
     auto drawTitaniumPanel = [&] (juce::Rectangle<int> r, const juce::String& title)
     {
-        juce::ColourGradient metal (juce::Colour (0xffcfd5dd), static_cast<float> (r.getX()), static_cast<float> (r.getY()),
-                                    juce::Colour (0xff9aa2ad), static_cast<float> (r.getX()), static_cast<float> (r.getBottom()), false);
+        auto rf = r.toFloat();
+        juce::ColourGradient metal (juce::Colour (0xffc5ccd4), rf.getX(), rf.getY(),
+                                    juce::Colour (0xff808892), rf.getRight(), rf.getBottom(), false);
+        metal.addColour (0.45, juce::Colour (0xffa9b1ba));
         g.setGradientFill (metal);
-        g.fillRoundedRectangle (r.toFloat(), 6.0f);
+        g.fillRoundedRectangle (rf, 6.0f);
 
-        // Micro-lineas sutiles de aluminio cepillado horizontal
-        g.setColour (juce::Colours::white.withAlpha (0.045f));
-        for (int y = r.getY() + 4; y < r.getBottom() - 4; y += 3)
-            g.drawHorizontalLine (y, static_cast<float> (r.getX() + 4), static_cast<float> (r.getRight() - 4));
+        // Micro-textura sutil de aluminio cepillado horizontal
+        for (int y = r.getY() + 4; y < r.getBottom() - 4; y += 2)
+        {
+            const float a = ((y % 4) == 0) ? 0.042f : 0.018f;
+            g.setColour (((y % 6) == 0) ? juce::Colours::black.withAlpha (0.025f) : juce::Colours::white.withAlpha (a));
+            g.drawHorizontalLine (y, rf.getX() + 4.0f, rf.getRight() - 4.0f);
+        }
 
-        // Borde metalico limpio
-        g.setColour (juce::Colour (0xffedf2f7).withAlpha (0.70f));
-        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.0f, 1.0f);
-        g.setColour (juce::Colour (0xff394352));
-        g.drawRoundedRectangle (r.toFloat(), 6.0f, 1.2f);
+        // Sombra interior suave abajo y derecha + bisel luminoso arriba
+        g.setColour (juce::Colours::white.withAlpha (0.42f));
+        g.drawHorizontalLine (r.getY() + 1, rf.getX() + 6.0f, rf.getRight() - 6.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.28f));
+        g.drawHorizontalLine (r.getBottom() - 2, rf.getX() + 6.0f, rf.getRight() - 6.0f);
+
+        g.setColour (juce::Colour (0xff2e3642));
+        g.drawRoundedRectangle (rf, 6.0f, 1.25f);
 
         // Tornillos mecanizados
-        g.setColour (juce::Colour (0xff3f4854));
-        g.fillEllipse (static_cast<float> (r.getX() + 6), static_cast<float> (r.getY() + 6), 5.5f, 5.5f);
-        g.fillEllipse (static_cast<float> (r.getRight() - 12), static_cast<float> (r.getY() + 6), 5.5f, 5.5f);
+        auto drawScrew = [&] (float sx, float sy)
+        {
+            g.setColour (juce::Colour (0xff262c35));
+            g.fillEllipse (sx, sy, 5.5f, 5.5f);
+            g.setColour (juce::Colour (0xff788494));
+            g.drawEllipse (sx, sy, 5.5f, 5.5f, 0.7f);
+        };
+        drawScrew (rf.getX() + 6.0f, rf.getY() + 6.0f);
+        drawScrew (rf.getRight() - 12.0f, rf.getY() + 6.0f);
 
-        g.setColour (juce::Colour (0xff141921));
+        g.setColour (juce::Colour (0xff12171e));
         g.setFont (juce::Font (juce::FontOptions (10.2f).withStyle ("Bold")));
         g.drawText (title, r.reduced (18, 5).removeFromTop (16), juce::Justification::centredLeft);
     };
 
-    // Panel central oscuro (enmarca el stage 3D y los 4 atriles)
     auto drawDarkStagePanel = [&] (juce::Rectangle<int> r, const juce::String& title)
     {
         g.setColour (juce::Colour (0xff161b23));
@@ -1864,8 +2034,7 @@ void ShangriLabModernEditor::rebuildBackgroundCache()
         drawTitaniumPanel  ({ 612,  568, 476, 208 }, "MODERN DYNAMICS & PARALLEL");
         drawTitaniumPanel  ({ 1100, 568, 136, 208 }, "MASTER");
 
-        // Divisores limpios internos
-        g.setColour (juce::Colour (0xff5c6675).withAlpha (0.55f));
+        g.setColour (juce::Colour (0xff4c5563).withAlpha (0.55f));
         g.drawHorizontalLine (286, 36.0f, 268.0f);
         g.drawHorizontalLine (394, 36.0f, 268.0f);
         g.drawVerticalLine (916, 598.0f, 766.0f);
@@ -1889,8 +2058,9 @@ void ShangriLabModernEditor::paint (juce::Graphics& g)
 
 void ShangriLabModernEditor::resized()
 {
-    modeLbl.setBounds       (390, 10, 96, 13);  modeBox.setBounds       (390, 25, 100, 25);
-    chainLbl.setBounds      (500, 10, 165, 13); chainBox.setBounds      (500, 25, 176, 25);
+    // MODE ensanchado a 122 px para que "Modern Stage" se lea completo sin puntos suspensivos
+    modeLbl.setBounds       (382, 10, 118, 13); modeBox.setBounds       (382, 25, 122, 25);
+    chainLbl.setBounds      (512, 10, 160, 13); chainBox.setBounds      (512, 25, 168, 25);
     phaseAlignBtn.setBounds (688, 9,  112, 23);
     phaseInvBtn.setBounds   (688, 36, 112, 23);
     vuMeter.setBounds       (812, 6,  312, 56);
@@ -1911,7 +2081,7 @@ void ShangriLabModernEditor::resized()
         &motionRateLbl, &motionRateSlider, &motionDepthLbl, &motionDepthSlider,
         &sourceLbl, &sourceBox, &monitorLbl, &monitorBox, &roomLbl, &roomBox, &wallsLbl, &wallsBox,
         &preampLbl, &preampBox, &inGainLbl, &inGainSlider, &glueDriveLbl, &glueDriveSlider,
-        &chamberOnBtn, &chamberLbl, &chamberBox, &loadIRBtn, &irNameLbl,
+        &delaySyncBtn, &chamberOnBtn, &chamberLbl, &chamberBox, &loadIRBtn, &irNameLbl,
         &chMixLbl, &chMixSlider, &chDecayLbl, &chDecaySlider, &chPreLbl, &chPreSlider, &chWidthLbl, &chWidthSlider,
         &eqOnBtn, &eqTypeLbl, &eqTypeBox,
         &eqHpfLbl, &eqHpfSlider, &eqLowLbl, &eqLowSlider, &eqLowFreqBox,
@@ -1974,17 +2144,18 @@ void ShangriLabModernEditor::resized()
     pairWidthLbl.setBounds (728, 469, 98, 13); pairWidthSlider.setBounds (742, 484, 68, 66);
     airTailLbl.setBounds   (834, 469, 98, 13); airTailSlider.setBounds   (848, 484, 68, 66);
 
-    // Panel Derecho: MODERN DELAY & CHAMBER
-    chamberOnBtn.setBounds (1154, 113, 70, 20);
-    chamberLbl.setBounds   (972, 140, 160, 13); chamberBox.setBounds (972, 154, 252, 24);
-    loadIRBtn.setBounds    (972, 186, 114, 24); irNameLbl.setBounds  (1092, 186, 132, 24);
+    // Panel Derecho: MODERN DELAY & CHAMBER (Nuevo boton SYNC justo al lado de ON!)
+    delaySyncBtn.setBounds (1112, 113, 56, 20);
+    chamberOnBtn.setBounds (1174, 113, 50, 20);
+    chamberLbl.setBounds   (972,  140, 160, 13); chamberBox.setBounds (972, 154, 252, 24);
+    loadIRBtn.setBounds    (972,  186, 114, 24); irNameLbl.setBounds  (1092, 186, 132, 24);
 
     chMixLbl.setBounds   (990,  238, 96, 13); chMixSlider.setBounds   (998,  253, 80, 88);
     chDecayLbl.setBounds (1110, 238, 96, 13); chDecaySlider.setBounds (1118, 253, 80, 88);
     chPreLbl.setBounds   (990,  384, 96, 13); chPreSlider.setBounds   (998,  399, 80, 88);
     chWidthLbl.setBounds (1110, 384, 96, 13); chWidthSlider.setBounds (1118, 399, 80, 88);
 
-    // Panel Abajo Izquierda: MODERN SURGICAL EQ (5 Perillas: HPF, LOW, MID, HIGH, AIR)
+    // Panel Abajo Izquierda: MODERN SURGICAL EQ (5 Perillas)
     eqOnBtn.setBounds   (516, 573, 72, 21);
     eqTypeLbl.setBounds (38,  596, 80, 12); eqTypeBox.setBounds (124, 594, 214, 21);
 
