@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ShangriLabModern VERSION 1.3.0)
+project(ShangriLabModern VERSION 2.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,7 +45,7 @@ file(GLOB PLUGIN_ASSETS CONFIGURE_DEPENDS
 
 if(PLUGIN_ASSETS)
     list(LENGTH PLUGIN_ASSETS ASSET_COUNT)
-    message(STATUS "=== INCRUSTANDO ${ASSET_COUNT} ASSETS EN BINARYDATA ===")
+    message(STATUS "=== INCRUSTANDO ${ASSET_COUNT} ASSETS EN BINARYDATA (SHANGRI-LAB MODERN v2.0) ===")
     foreach(asset ${PLUGIN_ASSETS})
         message(STATUS "  -> Asset: ${asset}")
     endforeach()
@@ -67,7 +67,7 @@ target_compile_definitions(ShangriLabModern
 
 target_compile_options(ShangriLabModern
     PRIVATE
-        $<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-fno-math-errno>
+        $<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-fno-math-errno -fno-trapping-math -ffp-contract=fast>
 )
 
 target_link_libraries(ShangriLabModern
