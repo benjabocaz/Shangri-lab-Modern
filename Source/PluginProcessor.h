@@ -39,10 +39,11 @@ public:
     juce::String getLoadedIRName() const { return acousticEngine.getLoadedIRName(); }
 
     float getOutputVuDb() const { return outputVuDb.load (std::memory_order_relaxed); }
-    float getCompGrDb() const { return consoleChain.getMainCompGrDb(); }
+    float getCompGrDb() const   { return consoleChain.getMainCompGrDb(); }
 
+    // Mascara de 4 bits para Solo Multiple (bit 0 = mic 1 .. bit 3 = mic 4; 0 = sin solo)
     void setSoloMask (std::uint8_t mask) { soloMask.store (mask & 0x0Fu, std::memory_order_relaxed); }
-    std::uint8_t getSoloMask() const { return soloMask.load (std::memory_order_relaxed); }
+    std::uint8_t getSoloMask() const     { return soloMask.load (std::memory_order_relaxed); }
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -56,7 +57,7 @@ private:
 
     void updateFiltersAndChain (bool force = false);
     void processSourceVoicingStage (juce::AudioBuffer<float>& buffer, bool roomOn);
-    void processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn);
+    void processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn, juce::AudioBuffer<float>* mainTapOut = nullptr);
     void processConsoleStage (juce::AudioBuffer<float>& buffer, bool hqMode);
     void processMicroMotion (juce::AudioBuffer<float>& buffer, bool wetSideOnly);
     void processDelayChamberStage (const juce::AudioBuffer<float>& feedBuffer,
@@ -82,7 +83,7 @@ private:
     std::atomic<float> outputVuDb { -60.0f };
     std::atomic<std::uint8_t> soloMask { 0 };
 
-    // Punteros cacheados de APVTS
+    // Punteros cacheados de APVTS (cero busquedas de strings en el hilo de audio)
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pChainOrder = nullptr;
     std::atomic<float>* pPhaseAlign = nullptr;
