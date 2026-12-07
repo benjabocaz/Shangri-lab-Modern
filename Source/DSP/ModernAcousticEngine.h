@@ -1405,8 +1405,6 @@ public:
         farLDecor2.prepare  (sr, 1720.0f);
         farRDecor.prepare   (sr, 940.0f);
         farRDecor2.prepare  (sr, 2340.0f);
-        ensSpreadL.prepare  (sr, 420.0f);
-        ensSpreadR.prepare  (sr, 1180.0f);
 
         mainMicVoice.prepare (sr);
         ambMicVoice.prepare (sr);
@@ -1584,7 +1582,7 @@ public:
         {
             lowFreq = 115.0f; midFreq = 1950.0f; midQ = 0.92f; highFreq = 10200.0f;
             targetLowDb  = wLive ?  1.2f : -0.4f;
-            targetMidDb  = wLive ?  1.0f : -0.2f;
+            targetMidDb  = wLive ?  0.3f : -0.4f;
             targetHighDb = wLive ?  1.8f : -0.8f;
             baseRt60     = wLive ? 2.10f : 1.15f;
             damp44       = wLive ? 0.22f : 0.54f;
@@ -1597,7 +1595,7 @@ public:
         {
             lowFreq = 135.0f; midFreq = 2200.0f; midQ = 1.00f; highFreq = 9500.0f;
             targetLowDb  = wLive ?  0.4f : -1.0f;
-            targetMidDb  = wLive ?  0.8f : -0.5f;
+            targetMidDb  = wLive ?  0.2f : -0.6f;
             targetHighDb = wLive ?  1.2f : -1.4f;
             baseRt60     = wLive ? 0.72f : 0.36f;
             damp44       = wLive ? 0.38f : 0.72f;
@@ -1945,14 +1943,9 @@ public:
                 normBuf[k]   = smSumNorm * outGainSign;
 
                 float srcL = dryL, srcR = dryR;
-                if (srcMode == 0 || srcMode == 4 || srcMode == 6)
+                if ((srcMode == 0 && ! doMainStereo) || srcMode == 4 || srcMode == 6)
                 {
                     srcL = srcR = 0.5f * (dryL + dryR);
-                }
-                else if (srcMode == 2)
-                {
-                    srcL = 0.72f * dryL + 0.28f * ensSpreadL.processSample (dryR);
-                    srcR = 0.72f * dryR + 0.28f * ensSpreadR.processSample (dryL);
                 }
                 else if (srcMode == 3)
                 {
@@ -2293,7 +2286,6 @@ private:
         smSumNorm = 1.0f;
         pairDecorL.reset(); pairDecorL2.reset(); pairDecorR.reset(); pairDecorR2.reset();
         farLDecor.reset(); farLDecor2.reset(); farRDecor.reset(); farRDecor2.reset();
-        ensSpreadL.reset(); ensSpreadR.reset();
         mainMicVoice.reset(); ambMicVoice.reset();
         roomCleaner.reset();
         mic2Dimension.reset();
@@ -2387,7 +2379,6 @@ private:
 
     FirstOrderAllPass pairDecorL, pairDecorL2, pairDecorR, pairDecorR2;
     FirstOrderAllPass farLDecor, farLDecor2, farRDecor, farRDecor2;
-    FirstOrderAllPass ensSpreadL, ensSpreadR;
     StereoAllPassDiffuserN<4> roomDiffuser;
     ModernTwoBandDeHarsh roomCleaner;
     Mic2DimensionStage mic2Dimension;
