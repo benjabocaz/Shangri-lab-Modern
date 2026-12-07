@@ -7,21 +7,43 @@
 #include <map>
 
 //==============================================================================
-// Cache compartido de imagenes en RAM (1 sola copia para todas las instancias)
+// Cache compartido de graficos en RAM (1 sola copia para todas las instancias):
+// Assets base, perillas titanio 2x, caratulas VU 2x, fondo chasis titanio 2x
+// y fondos de las 2 salas (Metro / Glass y Dry Booth) en Retina 2x.
+// Se libera 100% automaticamente al cerrar el ultimo editor abierto.
 //==============================================================================
 struct SharedModernAssets
 {
     SharedModernAssets();
 
+    const juce::Image& getOrCreateKnobCapCache (int diameterPx);
+    const juce::Image& getOrCreateVuFaceplate (int width, int height, bool showGR);
+    const juce::Image& getOrCreateEditorBg (int width, int height, bool stageExpanded);
+    const juce::Image& getOrCreateStageRoomBg (int roomIdx, int width, int height);
+
     juce::Image metroImg, boothImg;
     std::array<juce::Image, 7> sourceImgs;
     std::array<juce::Image, 3> micImgs;    // 0: Main Mono, 1: Main X-Y, 2: Stereo Pair
     std::array<juce::Image, 2> farMicImgs; // 0: Far L, 1: Far R
+
+private:
+    std::map<int, juce::Image> knobCapCache;
+
+    juce::Image vuFaceOut, vuFaceGr;
+    int vuOutW = 0, vuOutH = 0;
+    int vuGrW  = 0, vuGrH  = 0;
+
+    juce::Image bgNormal, bgExpanded;
+    int bgNormW = 0, bgNormH = 0;
+    int bgExpW  = 0, bgExpH  = 0;
+
+    std::array<juce::Image, 2> stageRoomCache;
+    std::array<int, 2> stageRoomW { 0, 0 }, stageRoomH { 0, 0 };
 };
 
 //==============================================================================
-// LookAndFeel Titanio / Aluminio Cepillado Hi-Fi
-// Perillas torneadas con reflejo metalico conico pre-renderizadas en cache 2x
+// LookAndFeel Titanio / Aluminio Cepillado Hi-Fi (v2.0)
+// Perillas compartidas en RAM Retina 2x via SharedModernAssets — 0% duplicacion
 //==============================================================================
 class ModernTitaniumLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -44,8 +66,7 @@ public:
                            bool isHighlighted, bool isDown) override;
 
 private:
-    const juce::Image& getOrCreateKnobCapCache (int diameterPx);
-    std::map<int, juce::Image> knobCapCache;
+    juce::SharedResourcePointer<SharedModernAssets> assets;
 };
 
 class UserComboBox : public juce::ComboBox
@@ -60,6 +81,9 @@ public:
     }
 };
 
+//==============================================================================
+// ModernVuMeter (Caratula 2x compartida + solo redibuja aguja + pausa isShowing())
+//==============================================================================
 class ModernVuMeter : public juce::Component, private juce::Timer
 {
 public:
@@ -72,11 +96,16 @@ public:
 private:
     void timerCallback() override;
     ShangriLabModernProcessor& processor;
+    juce::SharedResourcePointer<SharedModernAssets> assets;
     float smoothedNeedle = 0.0f;
     float lastPaintedNeedle = -1.0f;
     bool showGR = false;
 };
 
+//==============================================================================
+// Modern4MicStagePad (Opaco + Punteros cacheados + 15 Hz + pausa isShowing()
+// + Fondos de sala 2x compartidos en SharedModernAssets)
+//==============================================================================
 class Modern4MicStagePad : public juce::Component, private juce::Timer
 {
 public:
@@ -153,7 +182,7 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     juce::SharedResourcePointer<SharedModernAssets> assets;
 
-    // Punteros cacheados (cero busquedas de strings en timerCallback/paint!)
+    // Punteros cacheados (cero busquedas de strings en timerCallback/paint/mouse!)
     std::atomic<float>* pRoomOn = nullptr;
     std::atomic<float>* pPhaseAlign = nullptr;
     std::atomic<float>* pMainStereo = nullptr;
@@ -166,11 +195,6 @@ private:
     std::atomic<float>* pMonitorType = nullptr;
     std::atomic<float>* pPairSpread = nullptr;
     std::array<std::atomic<float>*, 4> pMicX {}, pMicY {}, pMicGain {};
-
-    juce::Image cachedRoomBg;
-    int cachedRoomIdx = -1;
-    int cachedBgW = 0;
-    int cachedBgH = 0;
 
     VisualSnapshot lastSnapshot;
     bool snapshotInitialized = false;
@@ -198,7 +222,6 @@ public:
 
 private:
     void timerCallback() override;
-    void rebuildBackgroundCache();
     void openIRFileChooser();
     void applyFactoryPreset (int idx);
     void updateSoloButtonsUI();
@@ -220,15 +243,11 @@ private:
 
     // Punteros cacheados en el editor (cero busquedas de strings en timerCallback)
     std::atomic<float>* pMode = nullptr;
+    std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pChamberType = nullptr;
     std::atomic<float>* pDelaySync = nullptr;
     std::atomic<float>* pMic2DimMode = nullptr;
     std::atomic<float>* pFarShiftMode = nullptr;
-
-    juce::Image cachedBgImage;
-    bool cachedBgExpanded = false;
-    int cachedBgW = 0;
-    int cachedBgH = 0;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
