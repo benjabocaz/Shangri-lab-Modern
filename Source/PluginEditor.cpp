@@ -85,7 +85,8 @@ namespace
 }
 
 //==============================================================================
-// SharedModernAssets
+// SharedModernAssets (1 sola copia en RAM para todas las instancias abiertas:
+// assets, perillas titanio 2x, caratulas VU 2x, chasis 2x y salas 2x)
 //==============================================================================
 SharedModernAssets::SharedModernAssets()
 {
@@ -156,23 +157,7 @@ SharedModernAssets::SharedModernAssets()
 #endif
 }
 
-//==============================================================================
-// ModernTitaniumLookAndFeel (Perillas con reflejo metalico conico en cache 2x!)
-//==============================================================================
-ModernTitaniumLookAndFeel::ModernTitaniumLookAndFeel()
-{
-    setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff191e26));
-    setColour (juce::ComboBox::textColourId, juce::Colour (0xfff0f5fa));
-    setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff4a5566));
-    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff171c24));
-    setColour (juce::PopupMenu::textColourId, juce::Colour (0xffedf3fa));
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff3898e8));
-    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colour (0xffffffff));
-    setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe6eef6));
-    setColour (juce::TextButton::textColourOnId, juce::Colour (0xffffffff));
-}
-
-const juce::Image& ModernTitaniumLookAndFeel::getOrCreateKnobCapCache (int diameterPx)
+const juce::Image& SharedModernAssets::getOrCreateKnobCapCache (int diameterPx)
 {
     const int d = std::clamp (diameterPx, 16, 160);
     auto it = knobCapCache.find (d);
@@ -266,6 +251,260 @@ const juce::Image& ModernTitaniumLookAndFeel::getOrCreateKnobCapCache (int diame
     return res.first->second;
 }
 
+const juce::Image& SharedModernAssets::getOrCreateVuFaceplate (int width, int height, bool showGR)
+{
+    const int w = std::max (16, width);
+    const int h = std::max (16, height);
+
+    juce::Image& target = showGR ? vuFaceGr : vuFaceOut;
+    int& cachedW = showGR ? vuGrW : vuOutW;
+    int& cachedH = showGR ? vuGrH : vuOutH;
+
+    if (target.isValid() && cachedW == w && cachedH == h)
+        return target;
+
+    constexpr int retinaScale = 2;
+    target = juce::Image (juce::Image::RGB, w * retinaScale, h * retinaScale, true);
+    juce::Graphics g (target);
+    g.addTransform (juce::AffineTransform::scale (static_cast<float> (retinaScale)));
+
+    g.fillAll (juce::Colour (0xff12171f));
+
+    auto r = juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (w), static_cast<float> (h)).reduced (1.0f);
+    g.setColour (juce::Colour (0xff10141b));
+    g.fillRoundedRectangle (r, 5.0f);
+    g.setColour (juce::Colour (0xff64758c));
+    g.drawRoundedRectangle (r, 5.0f, 1.4f);
+
+    auto glass = r.reduced (3.5f);
+    juce::ColourGradient lamp (juce::Colour (0xffe8f4ff), glass.getCentreX(), glass.getBottom(),
+                               juce::Colour (0xff8db2d6), glass.getCentreX(), glass.getY(), true);
+    g.setGradientFill (lamp);
+    g.fillRoundedRectangle (glass, 3.0f);
+
+    const float pivotX = glass.getCentreX();
+    const float pivotY = glass.getBottom() + 14.0f;
+    const float rad = glass.getHeight() + 5.0f;
+
+    juce::Path scaleArc;
+    scaleArc.addCentredArc (pivotX, pivotY, rad * 0.86f, rad * 0.86f, 0.0f, -0.75f, 0.75f, true);
+    g.setColour (juce::Colour (0xff131b24));
+    g.strokePath (scaleArc, juce::PathStrokeType (1.4f));
+
+    juce::Path redArc;
+    redArc.addCentredArc (pivotX, pivotY, rad * 0.86f, rad * 0.86f, 0.0f, 0.35f, 0.75f, true);
+    g.setColour (juce::Colour (0xffd93829));
+    g.strokePath (redArc, juce::PathStrokeType (2.4f));
+
+    g.setColour (juce::Colour (0xff131b24));
+    g.setFont (juce::Font (juce::FontOptions (9.2f).withStyle ("Bold")));
+    g.drawText (showGR ? "GR  dB" : "VU  OUT", glass.reduced (6.0f, 2.0f), juce::Justification::bottomLeft);
+    g.drawText ("-20    -10    -5    0   +3", glass.reduced (8.0f, 3.0f), juce::Justification::centredTop);
+
+    cachedW = w;
+    cachedH = h;
+    return target;
+}
+
+const juce::Image& SharedModernAssets::getOrCreateEditorBg (int width, int height, bool stageExpanded)
+{
+    const int w = std::max (1, width);
+    const int h = std::max (1, height);
+
+    juce::Image& target = stageExpanded ? bgExpanded : bgNormal;
+    int& cachedW = stageExpanded ? bgExpW : bgNormW;
+    int& cachedH = stageExpanded ? bgExpH : bgNormH;
+
+    if (target.isValid() && cachedW == w && cachedH == h)
+        return target;
+
+    constexpr int retinaScale = 2;
+    target = juce::Image (juce::Image::RGB, w * retinaScale, h * retinaScale, true);
+    juce::Graphics g (target);
+    g.addTransform (juce::AffineTransform::scale (static_cast<float> (retinaScale)));
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+
+    juce::Rectangle<int> bounds (0, 0, w, h);
+
+    juce::ColourGradient chassisBg (juce::Colour (0xff232933), 0.0f, 0.0f,
+                                    juce::Colour (0xff0f1319), 0.0f, static_cast<float> (h), false);
+    g.setGradientFill (chassisBg);
+    g.fillRect (bounds);
+
+    auto drawSideRail = [&] (juce::Rectangle<int> r)
+    {
+        juce::ColourGradient rail (juce::Colour (0xff2a323e), static_cast<float> (r.getX()), 0.0f,
+                                   juce::Colour (0xff0d1117), static_cast<float> (r.getRight()), 0.0f, false);
+        g.setGradientFill (rail);
+        g.fillRect (r);
+        g.setColour (juce::Colour (0xff526074).withAlpha (0.35f));
+        g.drawVerticalLine (r.getX() + 1, 0.0f, static_cast<float> (h));
+        g.drawVerticalLine (r.getRight() - 2, 0.0f, static_cast<float> (h));
+    };
+    drawSideRail (bounds.removeFromLeft (18));
+    drawSideRail (bounds.removeFromRight (18));
+
+    auto header = bounds.removeFromTop (68);
+    juce::ColourGradient hdrGrad (juce::Colour (0xff171d26), 0.0f, 0.0f,
+                                  juce::Colour (0xff0e1218), 0.0f, 68.0f, false);
+    g.setGradientFill (hdrGrad);
+    g.fillRect (header);
+    g.setColour (juce::Colour (0xff48aef7).withAlpha (0.55f));
+    g.drawHorizontalLine (header.getBottom() - 1, static_cast<float> (header.getX()), static_cast<float> (header.getRight()));
+
+    {
+        juce::Font titleFont (juce::FontOptions (21.5f).withStyle ("Bold"));
+        titleFont.setHorizontalScale (1.16f);
+        titleFont.setExtraKerningFactor (0.06f);
+        g.setFont (titleFont);
+
+        const auto titleRect = juce::Rectangle<int> (header.getX() + 14, header.getY() + 8, 360, 28);
+        g.setColour (juce::Colour (0xff4cb8ff).withAlpha (0.16f));
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (0, 2),  juce::Justification::centredLeft);
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (0, -1), juce::Justification::centredLeft);
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (2, 0),  juce::Justification::centredLeft);
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (-2, 0), juce::Justification::centredLeft);
+        g.setColour (juce::Colour (0xff90dcff).withAlpha (0.34f));
+        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (0, 1),  juce::Justification::centredLeft);
+        g.setColour (juce::Colour (0xfff2f9ff));
+        g.drawText ("SHANGRI-LAB MODERN", titleRect, juce::Justification::centredLeft);
+    }
+
+    g.setColour (juce::Colour (0xff78c8ff).withAlpha (0.90f));
+    g.setFont (juce::Font (juce::FontOptions (8.9f).withStyle ("Bold")));
+    g.drawText ("HI-FI MODERN ROOMS  |  DIM-D & MICROSHIFT STAGE  |  EP-1 & OTT",
+                juce::Rectangle<int> (header.getX() + 15, header.getY() + 42, 360, 16), juce::Justification::centredLeft);
+
+    auto presetBar = bounds.removeFromTop (32);
+    g.setColour (juce::Colour (0xff171d26));
+    g.fillRect (presetBar);
+    g.setColour (juce::Colour (0xff3c4859));
+    g.drawHorizontalLine (presetBar.getBottom() - 1, static_cast<float> (presetBar.getX()), static_cast<float> (presetBar.getRight()));
+
+    auto drawTitaniumPanel = [&] (juce::Rectangle<int> r, const juce::String& title)
+    {
+        auto rf = r.toFloat();
+        juce::ColourGradient metal (juce::Colour (0xffc5ccd4), rf.getX(), rf.getY(),
+                                    juce::Colour (0xff808892), rf.getRight(), rf.getBottom(), false);
+        metal.addColour (0.45, juce::Colour (0xffa9b1ba));
+        g.setGradientFill (metal);
+        g.fillRoundedRectangle (rf, 6.0f);
+
+        for (int y = r.getY() + 4; y < r.getBottom() - 4; y += 2)
+        {
+            const float a = ((y % 4) == 0) ? 0.042f : 0.018f;
+            g.setColour (((y % 6) == 0) ? juce::Colours::black.withAlpha (0.025f) : juce::Colours::white.withAlpha (a));
+            g.drawHorizontalLine (y, rf.getX() + 4.0f, rf.getRight() - 4.0f);
+        }
+
+        g.setColour (juce::Colours::white.withAlpha (0.42f));
+        g.drawHorizontalLine (r.getY() + 1, rf.getX() + 6.0f, rf.getRight() - 6.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.28f));
+        g.drawHorizontalLine (r.getBottom() - 2, rf.getX() + 6.0f, rf.getRight() - 6.0f);
+
+        g.setColour (juce::Colour (0xff2e3642));
+        g.drawRoundedRectangle (rf, 6.0f, 1.25f);
+
+        auto drawScrew = [&] (float sx, float sy)
+        {
+            g.setColour (juce::Colour (0xff262c35));
+            g.fillEllipse (sx, sy, 5.5f, 5.5f);
+            g.setColour (juce::Colour (0xff788494));
+            g.drawEllipse (sx, sy, 5.5f, 5.5f, 0.7f);
+        };
+        drawScrew (rf.getX() + 6.0f, rf.getY() + 6.0f);
+        drawScrew (rf.getRight() - 12.0f, rf.getY() + 6.0f);
+
+        g.setColour (juce::Colour (0xff12171e));
+        g.setFont (juce::Font (juce::FontOptions (10.2f).withStyle ("Bold")));
+        g.drawText (title, r.reduced (18, 5).removeFromTop (16), juce::Justification::centredLeft);
+    };
+
+    auto drawDarkStagePanel = [&] (juce::Rectangle<int> r, const juce::String& title)
+    {
+        g.setColour (juce::Colour (0xff161b23));
+        g.fillRoundedRectangle (r.toFloat(), 6.0f);
+        g.setColour (juce::Colour (0xff4d5c70));
+        g.drawRoundedRectangle (r.toFloat(), 6.0f, 1.2f);
+
+        g.setColour (juce::Colour (0xff78c8ff));
+        g.setFont (juce::Font (juce::FontOptions (10.2f).withStyle ("Bold")));
+        g.drawText (title, r.reduced (14, 5).removeFromTop (16), juce::Justification::centredLeft);
+    };
+
+    if (stageExpanded)
+    {
+        drawDarkStagePanel ({ 24, 108, 1212, 668 }, "MODERN 3D STAGE  (EXPANDED VIEW)");
+    }
+    else
+    {
+        drawTitaniumPanel  ({ 24,   108, 256, 450 }, "MICRO-MOTION & ROOM");
+        drawDarkStagePanel ({ 292,  108, 656, 450 }, "MODERN 3D STAGE");
+        drawTitaniumPanel  ({ 960,  108, 276, 450 }, "MODERN DELAY & CHAMBER");
+        drawTitaniumPanel  ({ 24,   568, 576, 208 }, "MODERN SURGICAL EQ");
+        drawTitaniumPanel  ({ 612,  568, 476, 208 }, "MODERN DYNAMICS & PARALLEL");
+        drawTitaniumPanel  ({ 1100, 568, 136, 208 }, "MASTER");
+
+        g.setColour (juce::Colour (0xff4c5563).withAlpha (0.55f));
+        g.drawHorizontalLine (286, 36.0f, 268.0f);
+        g.drawHorizontalLine (394, 36.0f, 268.0f);
+        g.drawVerticalLine (916, 598.0f, 766.0f);
+    }
+
+    cachedW = w;
+    cachedH = h;
+    return target;
+}
+
+const juce::Image& SharedModernAssets::getOrCreateStageRoomBg (int roomIdx, int width, int height)
+{
+    const size_t idx = static_cast<size_t> (std::clamp (roomIdx, 0, 1));
+    const int w = std::max (1, width);
+    const int h = std::max (1, height);
+
+    if (stageRoomCache[idx].isValid() && stageRoomW[idx] == w && stageRoomH[idx] == h)
+        return stageRoomCache[idx];
+
+    juce::Image activeRoom = (idx == 1)
+        ? (boothImg.isValid() ? boothImg : metroImg)
+        : (metroImg.isValid() ? metroImg : boothImg);
+
+    if (activeRoom.isValid())
+    {
+        constexpr int retinaScale = 2;
+        stageRoomCache[idx] = juce::Image (juce::Image::RGB, w * retinaScale, h * retinaScale, false);
+        juce::Graphics bgG (stageRoomCache[idx]);
+        bgG.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        bgG.drawImage (activeRoom,
+                       juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (w * retinaScale), static_cast<float> (h * retinaScale)),
+                       juce::RectanglePlacement::fillDestination);
+    }
+    else
+    {
+        stageRoomCache[idx] = {};
+    }
+
+    stageRoomW[idx] = w;
+    stageRoomH[idx] = h;
+    return stageRoomCache[idx];
+}
+
+//==============================================================================
+// ModernTitaniumLookAndFeel (Perillas compartidas en RAM via SharedModernAssets)
+//==============================================================================
+ModernTitaniumLookAndFeel::ModernTitaniumLookAndFeel()
+{
+    setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff191e26));
+    setColour (juce::ComboBox::textColourId, juce::Colour (0xfff0f5fa));
+    setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff4a5566));
+    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff171c24));
+    setColour (juce::PopupMenu::textColourId, juce::Colour (0xffedf3fa));
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff3898e8));
+    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colour (0xffffffff));
+    setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe6eef6));
+    setColour (juce::TextButton::textColourOnId, juce::Colour (0xffffffff));
+}
+
 void ModernTitaniumLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                                                   float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                                                   juce::Slider&)
@@ -292,7 +531,7 @@ void ModernTitaniumLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int 
     }
 
     const int diamInt = std::max (16, static_cast<int> (std::round (radius * 2.0f)));
-    const auto& capImg = getOrCreateKnobCapCache (diamInt);
+    const auto& capImg = assets->getOrCreateKnobCapCache (diamInt);
     const float drawSize = static_cast<float> (diamInt) + 12.0f;
     g.drawImage (capImg,
                  juce::Rectangle<float> (cx - drawSize * 0.5f, cy - drawSize * 0.5f, drawSize, drawSize),
@@ -387,7 +626,7 @@ void ModernTitaniumLookAndFeel::drawToggleButton (juce::Graphics& g, juce::Toggl
 }
 
 //==============================================================================
-// ModernVuMeter (Opaco + 24 Hz — minimo costo GPU)
+// ModernVuMeter (Caratula 2x cacheada + pausa automatica isShowing())
 //==============================================================================
 ModernVuMeter::ModernVuMeter (ShangriLabModernProcessor& proc) : processor (proc)
 {
@@ -397,6 +636,9 @@ ModernVuMeter::ModernVuMeter (ShangriLabModernProcessor& proc) : processor (proc
 
 void ModernVuMeter::timerCallback()
 {
+    if (! isShowing())
+        return;
+
     float target = 0.0f;
     if (showGR)
         target = 1.0f - (std::clamp (processor.getCompGrDb(), 0.0f, 20.0f) / 20.0f);
@@ -409,56 +651,33 @@ void ModernVuMeter::timerCallback()
     if (std::abs (smoothedNeedle - lastPaintedNeedle) > 0.0014f)
     {
         lastPaintedNeedle = smoothedNeedle;
-        repaint();
+        repaint (getLocalBounds().reduced (4));
     }
 }
 
 void ModernVuMeter::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff12171f));
+    const auto& face = assets->getOrCreateVuFaceplate (getWidth(), getHeight(), showGR);
+    g.drawImage (face, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 
-    auto r = getLocalBounds().toFloat().reduced (1.0f);
-    g.setColour (juce::Colour (0xff10141b));
-    g.fillRoundedRectangle (r, 5.0f);
-    g.setColour (juce::Colour (0xff64758c));
-    g.drawRoundedRectangle (r, 5.0f, 1.4f);
-
-    auto glass = r.reduced (3.5f);
-    juce::ColourGradient lamp (juce::Colour (0xffe8f4ff), glass.getCentreX(), glass.getBottom(),
-                               juce::Colour (0xff8db2d6), glass.getCentreX(), glass.getY(), true);
-    g.setGradientFill (lamp);
-    g.fillRoundedRectangle (glass, 3.0f);
-
+    auto glass = getLocalBounds().toFloat().reduced (4.5f);
     const float pivotX = glass.getCentreX();
     const float pivotY = glass.getBottom() + 14.0f;
     const float rad = glass.getHeight() + 5.0f;
-
-    juce::Path scaleArc;
-    scaleArc.addCentredArc (pivotX, pivotY, rad * 0.86f, rad * 0.86f, 0.0f, -0.75f, 0.75f, true);
-    g.setColour (juce::Colour (0xff131b24));
-    g.strokePath (scaleArc, juce::PathStrokeType (1.4f));
-
-    juce::Path redArc;
-    redArc.addCentredArc (pivotX, pivotY, rad * 0.86f, rad * 0.86f, 0.0f, 0.35f, 0.75f, true);
-    g.setColour (juce::Colour (0xffd93829));
-    g.strokePath (redArc, juce::PathStrokeType (2.4f));
-
-    g.setColour (juce::Colour (0xff131b24));
-    g.setFont (juce::Font (juce::FontOptions (9.2f).withStyle ("Bold")));
-    g.drawText (showGR ? "GR  dB" : "VU  OUT", glass.reduced (6.0f, 2.0f), juce::Justification::bottomLeft);
-    g.drawText ("-20    -10    -5    0   +3", glass.reduced (8.0f, 3.0f), juce::Justification::centredTop);
-
     const float needleAngle = juce::jmap (smoothedNeedle, 0.0f, 1.0f, -0.75f, 0.75f);
-    juce::Path needle;
-    needle.startNewSubPath (pivotX, pivotY);
-    needle.lineTo (pivotX + std::sin (needleAngle) * (rad * 0.92f),
-                   pivotY - std::cos (needleAngle) * (rad * 0.92f));
+
+    g.saveState();
+    g.reduceClipRegion (glass.toNearestInt());
     g.setColour (juce::Colour (0xff10161f));
-    g.strokePath (needle, juce::PathStrokeType (1.8f));
+    g.drawLine (pivotX, pivotY,
+                pivotX + std::sin (needleAngle) * (rad * 0.92f),
+                pivotY - std::cos (needleAngle) * (rad * 0.92f),
+                1.8f);
+    g.restoreState();
 }
 
 //==============================================================================
-// Modern4MicStagePad (Opaco + Punteros cacheados + 15 Hz polling + Modos Duales)
+// Modern4MicStagePad (Opaco + Punteros cacheados + 15 Hz + pausa isShowing())
 //==============================================================================
 Modern4MicStagePad::Modern4MicStagePad (ShangriLabModernProcessor& proc)
     : processor (proc), apvts (proc.apvts)
@@ -562,6 +781,9 @@ Modern4MicStagePad::VisualSnapshot Modern4MicStagePad::captureSnapshot() const
 
 void Modern4MicStagePad::timerCallback()
 {
+    if (! isShowing())
+        return;
+
     const auto cur = captureSnapshot();
     if (cur.modeIdx == 0 && selectedStand == 0)
         setSelectedStand (1);
@@ -828,36 +1050,11 @@ void Modern4MicStagePad::paint (juce::Graphics& g)
 
     const int targetW = std::max (1, static_cast<int> (std::round (area.getWidth())));
     const int targetH = std::max (1, static_cast<int> (std::round (area.getHeight())));
+    const auto& roomBgImg = assets->getOrCreateStageRoomBg (roomIdx, targetW, targetH);
 
-    if (! cachedRoomBg.isValid() || cachedRoomIdx != roomIdx || cachedBgW != targetW || cachedBgH != targetH)
+    if (roomBgImg.isValid())
     {
-        juce::Image activeRoom = (roomIdx == 1)
-            ? (assets->boothImg.isValid() ? assets->boothImg : assets->metroImg)
-            : (assets->metroImg.isValid() ? assets->metroImg : assets->boothImg);
-
-        if (activeRoom.isValid())
-        {
-            constexpr int retinaScale = 2;
-            cachedRoomBg = juce::Image (juce::Image::RGB, targetW * retinaScale, targetH * retinaScale, false);
-            juce::Graphics bgG (cachedRoomBg);
-            bgG.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            bgG.drawImage (activeRoom,
-                           juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (targetW * retinaScale), static_cast<float> (targetH * retinaScale)),
-                           juce::RectanglePlacement::fillDestination);
-        }
-        else
-        {
-            cachedRoomBg = {};
-        }
-
-        cachedRoomIdx = roomIdx;
-        cachedBgW     = targetW;
-        cachedBgH     = targetH;
-    }
-
-    if (cachedRoomBg.isValid())
-    {
-        g.drawImage (cachedRoomBg, area, juce::RectanglePlacement::stretchToFit);
+        g.drawImage (roomBgImg, area, juce::RectanglePlacement::stretchToFit);
         const float dimAlpha = ! roomIsOn ? 0.70f : (wallsLive ? 0.06f : 0.26f);
         g.setColour (juce::Colour (0xff0b1017).withAlpha (dimAlpha));
         g.fillRect (area);
@@ -1241,6 +1438,7 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     setSize (1260, 790);
 
     pMode         = audioProcessor.apvts.getRawParameterValue ("mode");
+    pSource       = audioProcessor.apvts.getRawParameterValue ("source");
     pChamberType  = audioProcessor.apvts.getRawParameterValue ("chamberType");
     pDelaySync    = audioProcessor.apvts.getRawParameterValue ("delaySync");
     pMic2DimMode  = audioProcessor.apvts.getRawParameterValue ("mic2DimMode");
@@ -1606,6 +1804,9 @@ void ShangriLabModernEditor::endLinkedFarGesture()
 
 void ShangriLabModernEditor::timerCallback()
 {
+    if (! isShowing())
+        return;
+
     if (sourceBox.isPopupActive())
     {
         sourcePopupWasActive = true;
@@ -1917,7 +2118,7 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
         default: break;
     }
 
-    const int finalSrc = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("source")->load());
+    const int finalSrc = pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0;
     sourceBox.setSelectedItemIndex (finalSrc, juce::dontSendNotification);
 }
 
@@ -1985,158 +2186,10 @@ void ShangriLabModernEditor::setupCombo (juce::ComboBox& box, const juce::String
     addAndMakeVisible (label);
 }
 
-void ShangriLabModernEditor::rebuildBackgroundCache()
-{
-    const int w = std::max (1, getWidth());
-    const int h = std::max (1, getHeight());
-    constexpr int retinaScale = 2;
-
-    cachedBgImage = juce::Image (juce::Image::RGB, w * retinaScale, h * retinaScale, true);
-    juce::Graphics g (cachedBgImage);
-    g.addTransform (juce::AffineTransform::scale (static_cast<float> (retinaScale)));
-    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-
-    auto bounds = getLocalBounds();
-
-    juce::ColourGradient chassisBg (juce::Colour (0xff232933), 0.0f, 0.0f,
-                                    juce::Colour (0xff0f1319), 0.0f, static_cast<float> (h), false);
-    g.setGradientFill (chassisBg);
-    g.fillRect (bounds);
-
-    auto drawSideRail = [&] (juce::Rectangle<int> r)
-    {
-        juce::ColourGradient rail (juce::Colour (0xff2a323e), static_cast<float> (r.getX()), 0.0f,
-                                   juce::Colour (0xff0d1117), static_cast<float> (r.getRight()), 0.0f, false);
-        g.setGradientFill (rail);
-        g.fillRect (r);
-        g.setColour (juce::Colour (0xff526074).withAlpha (0.35f));
-        g.drawVerticalLine (r.getX() + 1, 0.0f, static_cast<float> (h));
-        g.drawVerticalLine (r.getRight() - 2, 0.0f, static_cast<float> (h));
-    };
-    drawSideRail (bounds.removeFromLeft (18));
-    drawSideRail (bounds.removeFromRight (18));
-
-    auto header = bounds.removeFromTop (68);
-    juce::ColourGradient hdrGrad (juce::Colour (0xff171d26), 0.0f, 0.0f,
-                                  juce::Colour (0xff0e1218), 0.0f, 68.0f, false);
-    g.setGradientFill (hdrGrad);
-    g.fillRect (header);
-    g.setColour (juce::Colour (0xff48aef7).withAlpha (0.55f));
-    g.drawHorizontalLine (header.getBottom() - 1, static_cast<float> (header.getX()), static_cast<float> (header.getRight()));
-
-    {
-        juce::Font titleFont (juce::FontOptions (21.5f).withStyle ("Bold"));
-        titleFont.setHorizontalScale (1.16f);
-        titleFont.setExtraKerningFactor (0.06f);
-        g.setFont (titleFont);
-
-        const auto titleRect = juce::Rectangle<int> (header.getX() + 14, header.getY() + 8, 360, 28);
-        g.setColour (juce::Colour (0xff4cb8ff).withAlpha (0.16f));
-        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (0, 2),  juce::Justification::centredLeft);
-        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (0, -1), juce::Justification::centredLeft);
-        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (2, 0),  juce::Justification::centredLeft);
-        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (-2, 0), juce::Justification::centredLeft);
-        g.setColour (juce::Colour (0xff90dcff).withAlpha (0.34f));
-        g.drawText ("SHANGRI-LAB MODERN", titleRect.translated (0, 1),  juce::Justification::centredLeft);
-        g.setColour (juce::Colour (0xfff2f9ff));
-        g.drawText ("SHANGRI-LAB MODERN", titleRect, juce::Justification::centredLeft);
-    }
-
-    g.setColour (juce::Colour (0xff78c8ff).withAlpha (0.90f));
-    g.setFont (juce::Font (juce::FontOptions (8.9f).withStyle ("Bold")));
-    g.drawText ("HI-FI MODERN ROOMS  |  DIM-D & MICROSHIFT STAGE  |  EP-1 & OTT",
-                juce::Rectangle<int> (header.getX() + 15, header.getY() + 42, 360, 16), juce::Justification::centredLeft);
-
-    auto presetBar = bounds.removeFromTop (32);
-    g.setColour (juce::Colour (0xff171d26));
-    g.fillRect (presetBar);
-    g.setColour (juce::Colour (0xff3c4859));
-    g.drawHorizontalLine (presetBar.getBottom() - 1, static_cast<float> (presetBar.getX()), static_cast<float> (presetBar.getRight()));
-
-    auto drawTitaniumPanel = [&] (juce::Rectangle<int> r, const juce::String& title)
-    {
-        auto rf = r.toFloat();
-        juce::ColourGradient metal (juce::Colour (0xffc5ccd4), rf.getX(), rf.getY(),
-                                    juce::Colour (0xff808892), rf.getRight(), rf.getBottom(), false);
-        metal.addColour (0.45, juce::Colour (0xffa9b1ba));
-        g.setGradientFill (metal);
-        g.fillRoundedRectangle (rf, 6.0f);
-
-        for (int y = r.getY() + 4; y < r.getBottom() - 4; y += 2)
-        {
-            const float a = ((y % 4) == 0) ? 0.042f : 0.018f;
-            g.setColour (((y % 6) == 0) ? juce::Colours::black.withAlpha (0.025f) : juce::Colours::white.withAlpha (a));
-            g.drawHorizontalLine (y, rf.getX() + 4.0f, rf.getRight() - 4.0f);
-        }
-
-        g.setColour (juce::Colours::white.withAlpha (0.42f));
-        g.drawHorizontalLine (r.getY() + 1, rf.getX() + 6.0f, rf.getRight() - 6.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.28f));
-        g.drawHorizontalLine (r.getBottom() - 2, rf.getX() + 6.0f, rf.getRight() - 6.0f);
-
-        g.setColour (juce::Colour (0xff2e3642));
-        g.drawRoundedRectangle (rf, 6.0f, 1.25f);
-
-        auto drawScrew = [&] (float sx, float sy)
-        {
-            g.setColour (juce::Colour (0xff262c35));
-            g.fillEllipse (sx, sy, 5.5f, 5.5f);
-            g.setColour (juce::Colour (0xff788494));
-            g.drawEllipse (sx, sy, 5.5f, 5.5f, 0.7f);
-        };
-        drawScrew (rf.getX() + 6.0f, rf.getY() + 6.0f);
-        drawScrew (rf.getRight() - 12.0f, rf.getY() + 6.0f);
-
-        g.setColour (juce::Colour (0xff12171e));
-        g.setFont (juce::Font (juce::FontOptions (10.2f).withStyle ("Bold")));
-        g.drawText (title, r.reduced (18, 5).removeFromTop (16), juce::Justification::centredLeft);
-    };
-
-    auto drawDarkStagePanel = [&] (juce::Rectangle<int> r, const juce::String& title)
-    {
-        g.setColour (juce::Colour (0xff161b23));
-        g.fillRoundedRectangle (r.toFloat(), 6.0f);
-        g.setColour (juce::Colour (0xff4d5c70));
-        g.drawRoundedRectangle (r.toFloat(), 6.0f, 1.2f);
-
-        g.setColour (juce::Colour (0xff78c8ff));
-        g.setFont (juce::Font (juce::FontOptions (10.2f).withStyle ("Bold")));
-        g.drawText (title, r.reduced (14, 5).removeFromTop (16), juce::Justification::centredLeft);
-    };
-
-    if (stageExpanded)
-    {
-        drawDarkStagePanel ({ 24, 108, 1212, 668 }, "MODERN 3D STAGE  (EXPANDED VIEW)");
-    }
-    else
-    {
-        drawTitaniumPanel  ({ 24,   108, 256, 450 }, "MICRO-MOTION & ROOM");
-        drawDarkStagePanel ({ 292,  108, 656, 450 }, "MODERN 3D STAGE");
-        drawTitaniumPanel  ({ 960,  108, 276, 450 }, "MODERN DELAY & CHAMBER");
-        drawTitaniumPanel  ({ 24,   568, 576, 208 }, "MODERN SURGICAL EQ");
-        drawTitaniumPanel  ({ 612,  568, 476, 208 }, "MODERN DYNAMICS & PARALLEL");
-        drawTitaniumPanel  ({ 1100, 568, 136, 208 }, "MASTER");
-
-        g.setColour (juce::Colour (0xff4c5563).withAlpha (0.55f));
-        g.drawHorizontalLine (286, 36.0f, 268.0f);
-        g.drawHorizontalLine (394, 36.0f, 268.0f);
-        g.drawVerticalLine (916, 598.0f, 766.0f);
-    }
-
-    cachedBgExpanded = stageExpanded;
-    cachedBgW = w;
-    cachedBgH = h;
-}
-
 void ShangriLabModernEditor::paint (juce::Graphics& g)
 {
-    if (! cachedBgImage.isValid() || cachedBgExpanded != stageExpanded
-        || cachedBgW != getWidth() || cachedBgH != getHeight())
-    {
-        rebuildBackgroundCache();
-    }
-
-    g.drawImage (cachedBgImage, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+    const auto& bgImg = assets->getOrCreateEditorBg (getWidth(), getHeight(), stageExpanded);
+    g.drawImage (bgImg, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 }
 
 void ShangriLabModernEditor::resized()
@@ -2213,7 +2266,7 @@ void ShangriLabModernEditor::resized()
     inGainLbl.setBounds    (46,  444, 92,  12); inGainSlider.setBounds    (56,  458, 70,  82);
     glueDriveLbl.setBounds (166, 444, 92,  12); glueDriveSlider.setBounds (176, 458, 70,  82);
 
-    // Panel Central: MODERN 3D STAGE (con mini botones LED [D] y [M] junto a las perillas 2 y 4!)
+    // Panel Central: MODERN 3D STAGE (con mini botones LED [D] y [M] junto a las perillas 2 y 4)
     roomDeMudBtn.setBounds  (640, 113, 80,  20);
     mainStereoBtn.setBounds (728, 113, 114, 20);
     roomOnBtn.setBounds     (850, 113, 86,  20);
