@@ -130,7 +130,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "walls", "Acoustics", juce::StringArray { "Tight / Controlled", "Bright / Open" }, 1));
 
-    // EP-1 Glue & Preamp (v1.3: Bandpass potente + Low Rec LR2)
+    // EP-1 Glue & Preamp (Bandpass potente + Low Rec LR2)
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "preampCircuit", "EP-1 Glue & Preamp", juce::StringArray {
             "EP-1 Glue + Low Rec", "EP-1 Pure (0ms)", "Modern Solid-State", "Hi-Fi Tube"
@@ -225,14 +225,16 @@ void ShangriLabModernProcessor::prepareToPlay (double sampleRate, int samplesPer
     consoleChain.prepare (sampleRate, samplesPerBlock);
     acousticEngine.prepare (sampleRate, samplesPerBlock);
 
-    chamberScratch.setSize    (2, std::max (1, samplesPerBlock));
-    dryTapBuffer.setSize      (2, std::max (1, samplesPerBlock));
-    sideMotionScratch.setSize (2, std::max (1, samplesPerBlock));
+    // Pre-asignacion holgada para cero realocaciones en el hilo de audio ante bloques variables de Logic
+    const int safeScratchSamples = std::max (4096, samplesPerBlock * 2);
+    chamberScratch.setSize    (2, safeScratchSamples, false, false, true);
+    dryTapBuffer.setSize      (2, safeScratchSamples, false, false, true);
+    sideMotionScratch.setSize (2, safeScratchSamples, false, false, true);
 
-    smoothedInGain.reset (sampleRate, 0.020);
-    smoothedInGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (loadParam (pInputGain)));
+    smoothedInGain.reset  (sampleRate, 0.020);
+    smoothedInGain.setCurrentAndTargetValue  (AnalogDspFast::fastDbToGain (loadParam (pInputGain)));
     smoothedOutGain.reset (sampleRate, 0.020);
-    smoothedOutGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (loadParam (pOutputGain)));
+    smoothedOutGain.setCurrentAndTargetValue (AnalogDspFast::fastDbToGain (loadParam (pOutputGain)));
 
     const bool hqMode = loadParam (pHqMode) >= 0.5f;
     lastHqMode = hqMode;
@@ -324,7 +326,7 @@ void ShangriLabModernProcessor::processSourceVoicingStage (juce::AudioBuffer<flo
     cabVoicing.processBuffer (buffer);
 }
 
-void ShangriLabModernProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn)
+void ShangriLabModernProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn, juce::AudioBuffer<float>* mainTapOut)
 {
     if (! roomOn)
     {
@@ -358,7 +360,7 @@ void ShangriLabModernProcessor::processRoomStage (juce::AudioBuffer<float>& buff
     cfg.micY    = { loadParam (pMicY[0]), loadParam (pMicY[1]), loadParam (pMicY[2]), loadParam (pMicY[3]) };
     cfg.micGain = { loadParam (pMicGain[0]), loadParam (pMicGain[1]), loadParam (pMicGain[2]), loadParam (pMicGain[3]) };
 
-    acousticEngine.processModernRoom (buffer, cfg);
+    acousticEngine.processModernRoom (buffer, cfg, mainTapOut);
 }
 
 void ShangriLabModernProcessor::processConsoleStage (juce::AudioBuffer<float>& buffer, bool hqMode)
@@ -394,7 +396,6 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
         return;
     }
 
-    // Proteccion automatica PHASE SAFE cuando Orbit AM+FM y MicroShift (3+4) estan activos a la vez
     const bool phaseSafe   = loadParam (pPhaseAlign) >= 0.5f;
     const bool shiftActive = (loadParam (pRoomOn) >= 0.5f)
                           && (loadParam (pFarShiftMode) >= 0.5f)
@@ -411,8 +412,8 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
     if (sideMotionScratch.getNumChannels() < 2 || sideMotionScratch.getNumSamples() < numSamples)
         sideMotionScratch.setSize (2, numSamples, false, false, true);
 
-    auto* L = buffer.getWritePointer (0);
-    auto* R = buffer.getWritePointer (1);
+    auto* L  = buffer.getWritePointer (0);
+    auto* R  = buffer.getWritePointer (1);
     auto* sL = sideMotionScratch.getWritePointer (0);
     auto* sR = sideMotionScratch.getWritePointer (1);
 
@@ -423,7 +424,9 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
         sR[i] = -side;
     }
 
-    microMotionFX.processBuffer (sideMotionScratch, true, modeIdx, rateHz, depth, 1.0f);
+    // Vista exacta de numSamples para no procesar el padding de pre-asignacion!
+    juce::AudioBuffer<float> sideView (sideMotionScratch.getArrayOfWritePointers(), 2, numSamples);
+    microMotionFX.processBuffer (sideView, true, modeIdx, rateHz, depth, 1.0f);
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -461,9 +464,10 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() >= 2)
         buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
 
-    const float targetInGain = juce::Decibels::decibelsToGain (loadParam (pInputGain));
+    const float targetInGain = AnalogDspFast::fastDbToGain (loadParam (pInputGain));
     smoothedInGain.setTargetValue (targetInGain);
-    smoothedInGain.applyGain (buffer, numSamples);
+    if (smoothedInGain.isSmoothing() || std::abs (targetInGain - 1.0f) > 1.0e-5f)
+        smoothedInGain.applyGain (buffer, numSamples);
 
     const bool hqMode = loadParam (pHqMode) >= 0.5f;
     if (hqMode != lastHqMode)
@@ -490,28 +494,17 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         const int modeIdx       = static_cast<int> (loadParam (pMode));
         const int order         = static_cast<int> (loadParam (pChainOrder));
         const bool roomOn       = loadParam (pRoomOn) >= 0.5f;
-        const bool phaseOk      = loadParam (pPhaseAlign) >= 0.5f;
         const int motionRoute   = static_cast<int> (loadParam (pMotionRouting));
-        const std::uint8_t mask = soloMask.load (std::memory_order_relaxed);
-
         const bool chamberActive = (loadParam (pChamberOn) >= 0.5f)
                                    && (loadParam (pChamberMix) > 0.001f);
 
         if (chamberActive && (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples))
             dryTapBuffer.setSize (2, numSamples, false, false, true);
 
-        float extraPreDelayMs = 0.0f;
-        const bool mainSoloOk = (mask == 0) || ((mask & 0x01u) != 0);
-        const bool mainActive = roomOn && (modeIdx == 1)
-                                && (loadParam (pMicGain[0]) > 0.005f)
-                                && mainSoloOk;
-        if (mainActive && ! phaseOk)
-        {
-            extraPreDelayMs += ModernAcousticEngine::computeMainDirectDelayMs (
-                static_cast<int> (loadParam (pRoom)),
-                loadParam (pMicX[0]),
-                loadParam (pMicY[0]));
-        }
+        // En Modern Stage con STAGE ON, Delay & Chamber se alimenta del tap limpio de 1:CLOSE
+        // (post-EQ/Comp/EP-1 + nivel/distancia/solo de 1:CLOSE, sin barro de los atriles 2/3/4).
+        // En Reverb (100% Wet) o con STAGE OFF, toma el tap directo post-EQ/Comp.
+        const bool useCloseMainTap = chamberActive && roomOn && (modeIdx == 1);
 
         if (order == 0 || order == 1)
         {
@@ -521,14 +514,14 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
             if (motionRoute == 0)
                 processMicroMotion (buffer, false);
 
-            if (chamberActive)
+            if (chamberActive && ! useCloseMainTap)
             {
                 dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
                 dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
             }
 
-            processRoomStage (buffer, modeIdx, roomOn);
-            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, extraPreDelayMs);
+            processRoomStage (buffer, modeIdx, roomOn, useCloseMainTap ? &dryTapBuffer : nullptr);
+            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, 0.0f);
 
             if (motionRoute == 1)
                 processMicroMotion (buffer, false);
@@ -542,7 +535,7 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
             if (motionRoute == 0)
                 processMicroMotion (buffer, false);
 
-            processRoomStage (buffer, modeIdx, roomOn);
+            processRoomStage (buffer, modeIdx, roomOn, nullptr);
             processConsoleStage (buffer, hqMode);
 
             if (chamberActive)
@@ -565,14 +558,14 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
             if (motionRoute == 0)
                 processMicroMotion (buffer, false);
 
-            if (chamberActive)
+            if (chamberActive && ! useCloseMainTap)
             {
                 dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
                 dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
             }
 
-            processRoomStage (buffer, modeIdx, roomOn);
-            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, extraPreDelayMs);
+            processRoomStage (buffer, modeIdx, roomOn, useCloseMainTap ? &dryTapBuffer : nullptr);
+            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, 0.0f);
             processConsoleStage (buffer, hqMode);
 
             if (motionRoute == 1)
@@ -582,34 +575,68 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         }
     }
 
-    const float targetOutGain = juce::Decibels::decibelsToGain (loadParam (pOutputGain));
+    const float targetOutGain = AnalogDspFast::fastDbToGain (loadParam (pOutputGain));
     smoothedOutGain.setTargetValue (targetOutGain);
-    smoothedOutGain.applyGain (buffer, numSamples);
+    if (smoothedOutGain.isSmoothing() || std::abs (targetOutGain - 1.0f) > 1.0e-5f)
+        smoothedOutGain.applyGain (buffer, numSamples);
 
+    // Master Soft-Ceiling (-0.3 dBFS) + medicion RMS fusionados en 1 sola pasada sobre memoria
     constexpr float softThresh  = 0.89125f;
     constexpr float softCeiling = 0.96605f;
     constexpr float softHead    = softCeiling - softThresh;
     constexpr float invSoftHead = 1.0f / softHead;
 
     const int numCh = std::min (2, buffer.getNumChannels());
-    for (int ch = 0; ch < numCh; ++ch)
+    float sumSqL = 0.0f;
+    float sumSqR = 0.0f;
+
+    if (numCh == 2)
     {
-        auto* data = buffer.getWritePointer (ch);
+        auto* dataL = buffer.getWritePointer (0);
+        auto* dataR = buffer.getWritePointer (1);
         for (int i = 0; i < numSamples; ++i)
         {
-            const float x = data[i];
-            const float ax = std::abs (x);
-            if (ax > softThresh)
+            float xL = dataL[i];
+            const float axL = std::abs (xL);
+            if (axL > softThresh)
             {
-                const float shaped = softThresh + softHead * AnalogDspFast::fastTanh ((ax - softThresh) * invSoftHead);
-                data[i] = (x >= 0.0f) ? shaped : -shaped;
+                const float sh = softThresh + softHead * AnalogDspFast::fastTanh ((axL - softThresh) * invSoftHead);
+                xL = (xL >= 0.0f) ? sh : -sh;
+                dataL[i] = xL;
             }
+            sumSqL += xL * xL;
+
+            float xR = dataR[i];
+            const float axR = std::abs (xR);
+            if (axR > softThresh)
+            {
+                const float sh = softThresh + softHead * AnalogDspFast::fastTanh ((axR - softThresh) * invSoftHead);
+                xR = (xR >= 0.0f) ? sh : -sh;
+                dataR[i] = xR;
+            }
+            sumSqR += xR * xR;
+        }
+    }
+    else if (numCh == 1)
+    {
+        auto* dataL = buffer.getWritePointer (0);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            float xL = dataL[i];
+            const float axL = std::abs (xL);
+            if (axL > softThresh)
+            {
+                const float sh = softThresh + softHead * AnalogDspFast::fastTanh ((axL - softThresh) * invSoftHead);
+                xL = (xL >= 0.0f) ? sh : -sh;
+                dataL[i] = xL;
+            }
+            sumSqL += xL * xL;
         }
     }
 
-    const float rms = 0.5f * (buffer.getRMSLevel (0, 0, numSamples)
-                            + (buffer.getNumChannels() > 1 ? buffer.getRMSLevel (1, 0, numSamples) : 0.0f));
-    outputVuDb.store (juce::Decibels::gainToDecibels (rms + 1e-6f), std::memory_order_relaxed);
+    const float invN = 1.0f / static_cast<float> (numSamples);
+    const float rms = 0.5f * (std::sqrt (sumSqL * invN) + std::sqrt (sumSqR * invN));
+    outputVuDb.store (AnalogDspFast::fastGainToDb (rms + 1e-6f), std::memory_order_relaxed);
 }
 
 juce::AudioProcessorEditor* ShangriLabModernProcessor::createEditor()
