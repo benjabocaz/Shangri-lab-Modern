@@ -394,7 +394,7 @@ const juce::Image& SharedModernAssets::getOrCreateEditorBg (int width, int heigh
         titleFont.setExtraKerningFactor (0.02f);
         g.setFont (titleFont);
 
-        const juce::String neonTitle ("Shangri-Lab Modern");
+        const juce::String neonTitle ("Shangri-Lab Moderna");
         const auto titleRect = juce::Rectangle<float> (static_cast<float> (header.getX()) + 14.0f,
                                                        static_cast<float> (header.getY()) + 2.0f,
                                                        360.0f, 38.0f);
@@ -1523,7 +1523,7 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     addAndMakeVisible (presetLbl);
 
     presetBox.addItemList ({
-        "01. Pop Lead Vocal (EP-1 Glue + MicroShift)",
+        "01. Pop Lead Vocal (EP-1 + Delay+Reverb)",
         "02. Modern Dry Booth - Intimate Pop Vocal",
         "03. Vocal Wide Chorus (MicroShift Asymmetric)",
         "04. Modern Pop/Rock Drums (OTT Punch + Room)",
@@ -1656,7 +1656,7 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     setupCombo (roomBox,        { "Metro / Glass", "Modern Dry Booth" }, roomLbl, "MODERN ROOM", true);
     setupCombo (wallsBox,       { "Tight / Controlled", "Bright / Open" }, wallsLbl, "ACOUSTICS", true);
     setupCombo (preampBox,      { "EP-1 Glue + Low Rec", "EP-1 Pure (0ms)", "Modern Solid-State", "Hi-Fi Tube" }, preampLbl, "EP-1 GLUE & PREAMP", true);
-    setupCombo (chamberBox,     { "Digital Delay Sync", "Ping-Pong Clean", "Modern Plate", "Glass Hall", "Custom WAV IR" }, chamberLbl, "DELAY / CHAMBER", true);
+    setupCombo (chamberBox,     { "Digital Delay Sync", "Ping-Pong Clean", "Modern Plate", "Glass Hall", "Custom WAV IR", "Delay + Reverb" }, chamberLbl, "DELAY / CHAMBER", true);
     setupCombo (eqTypeBox,      { "Modern Surgical (Pro)", "Modern Mastering", "Pop Air EQ", "SSL Clean" }, eqTypeLbl, "EQ MODEL", true);
     setupCombo (compBox,        { "OTT (3-Band Up/Down)", "Multipressor (3-Band)", "Modern VCA (SSL Bus)" }, compLbl, "COMP MODEL", true);
     setupCombo (parRouteBox,    { "All Bus", "Stage Mics" }, parRouteLbl, "PAR ROUTE", true);
@@ -1821,7 +1821,7 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     chPreSlider.textFromValueFunction = [this] (double val)
     {
         const int chIdx = pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 0;
-        const bool isDelay = (chIdx == 0 || chIdx == 1);
+        const bool isDelay = (chIdx == 0 || chIdx == 1 || chIdx == 5);
         const bool syncOn  = pDelaySync != nullptr && (pDelaySync->load (std::memory_order_relaxed) >= 0.5f);
         if (isDelay && syncOn)
         {
@@ -1934,11 +1934,11 @@ void ShangriLabModernEditor::updateRightRackLabels (int chamberIdx, bool syncOn)
     lastChamberTypeIdx = chamberIdx;
     lastDelaySyncState = syncOn;
 
-    const bool isDelayMode = (chamberIdx == 0 || chamberIdx == 1);
+    const bool isDelayMode = (chamberIdx == 0 || chamberIdx == 1 || chamberIdx == 5);
     delaySyncBtn.setEnabled (isDelayMode);
     delaySyncBtn.setAlpha (isDelayMode ? 1.0f : 0.35f);
 
-    chDecayLbl.setText (isDelayMode ? "FEEDBACK" : "DECAY", juce::dontSendNotification);
+    chDecayLbl.setText (chamberIdx == 5 ? "FB / DECAY" : (isDelayMode ? "FEEDBACK" : "DECAY"), juce::dontSendNotification);
     chPreLbl.setText   (isDelayMode ? (syncOn ? "NOTE (SYNC)" : "TIME (ms)") : "PRE-DELAY", juce::dontSendNotification);
     chPreSlider.updateText();
 }
@@ -2067,7 +2067,7 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 0.0f); setParam ("motionRate", 0.28f); setParam ("motionDepth", 0.34f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.36f);
             setMics (0.0f, 0.14f, 1.0f, 0.0f, 0.46f, 0.20f, -0.48f, 0.36f, 0.26f, 0.48f, 0.36f, 0.26f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.17f); setParam ("chamberDecay", 0.45f); setParam ("chamberPreDelay", 350.0f);
+            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 5.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.52f); setParam ("chamberPreDelay", 350.0f);
             setParam ("eqType", 2.0f); setParam ("eqHpf", 88.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.3f); setParam ("eqAir", 0.34f);
             setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.28f); setParam ("compScFilter", 1.0f);
             break;
@@ -2090,7 +2090,7 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.42f); setParam ("motionDepth", 0.46f);
             setParam ("pairSpread", 1.32f);
             setMics (0.0f, 0.16f, 0.88f, 0.0f, 0.52f, 0.24f, -0.62f, 0.35f, 0.52f, 0.82f, 0.78f, 0.52f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.56f); setParam ("chamberPreDelay", 250.0f);
+            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 5.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.62f); setParam ("chamberPreDelay", 250.0f);
             setParam ("eqType", 2.0f); setParam ("eqHpf", 110.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f); setParam ("eqAir", 0.40f);
             setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.34f); setParam ("compScFilter", 1.0f);
             break;
