@@ -154,12 +154,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Y", "Shift R / Far R Y",  0.0f, 1.0f,  0.45f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Gain", "Shift R / Far R Level", 0.0f, 1.5f, 0.24f));
 
-    // Modern Delay & Chamber
+    // Modern Delay & Chamber (v2.2.0: suma "Delay + Reverb" en indice 5, preservando 0..4 intactos!)
     p.push_back (std::make_unique<juce::AudioParameterBool> ("chamberOn", "Delay / Chamber Power", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("delaySync", "Delay BPM Sync", true));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "chamberType", "Delay / Chamber", juce::StringArray {
-            "Digital Delay Sync", "Ping-Pong Clean", "Modern Plate", "Glass Hall", "Custom WAV IR"
+            "Digital Delay Sync", "Ping-Pong Clean", "Modern Plate", "Glass Hall", "Custom WAV IR", "Delay + Reverb"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberMix", "Send", 0.0f, 1.0f, 0.18f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberDecay", "Decay / FB", 0.15f, 1.0f, 0.55f));
