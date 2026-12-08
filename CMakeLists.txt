@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ShangriLabModern VERSION 2.1.0)
+project(ShangriLabModern VERSION 2.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,7 +23,7 @@ juce_add_plugin(ShangriLabModern
     PLUGIN_MANUFACTURER_CODE Bbau
     PLUGIN_CODE ShMd
     FORMATS AU
-    PRODUCT_NAME "Shangri-Lab Modern"
+    PRODUCT_NAME "Shangri-Lab Moderna"
 )
 
 target_sources(ShangriLabModern
@@ -45,7 +45,7 @@ file(GLOB PLUGIN_ASSETS CONFIGURE_DEPENDS
 
 if(PLUGIN_ASSETS)
     list(LENGTH PLUGIN_ASSETS ASSET_COUNT)
-    message(STATUS "=== INCRUSTANDO ${ASSET_COUNT} ASSETS EN BINARYDATA (SHANGRI-LAB MODERN v2.1.0) ===")
+    message(STATUS "=== INCRUSTANDO ${ASSET_COUNT} ASSETS EN BINARYDATA (SHANGRI-LAB MODERNA v2.2.0) ===")
     foreach(asset ${PLUGIN_ASSETS})
         message(STATUS "  -> Asset: ${asset}")
     endforeach()
