@@ -1151,6 +1151,137 @@ public:
             return;
         }
 
+        // Modo 5: DELAY + REVERB (Ecos sincronizados de-esseados -> Nebulosa Modern Plate/Hall, 0 RAM extra)
+        if (modeIdx == 5)
+        {
+            float baseMsL = std::clamp (timeOrPreMs, 20.0f, 600.0f);
+            if (delaySyncOn)
+            {
+                const double safeBpm = std::clamp (bpm, 55.0, 220.0);
+                const float beatMs   = static_cast<float> (60000.0 / safeBpm);
+                const int divIdx     = getSyncDivisionIndex (timeOrPreMs);
+                baseMsL              = beatMs * getSyncDivisionBeats (divIdx);
+            }
+
+            const float delayMsL = baseMsL + extraMs;
+            const float delayMsR = (baseMsL * 0.75f) + extraMs;
+
+            const float targetDL = std::clamp (delayMsL * 0.001f * fs, 16.0f, static_cast<float> (dlyBufSize - 64));
+            const float targetDR = std::clamp (delayMsR * 0.001f * fs, 16.0f, static_cast<float> (dlyBufSize - 64));
+            const float fb = std::clamp ((decayParam - 0.15f) / 0.85f * 0.54f, 0.05f, 0.54f);
+
+            if (! dlySmInit)
+            {
+                smDelayL = targetDL;
+                smDelayR = targetDR;
+                dlySmInit = true;
+            }
+            const bool dlyMoving = (std::abs (targetDL - smDelayL) > 0.05f)
+                                || (std::abs (targetDR - smDelayR) > 0.05f);
+            if (! dlyMoving) { smDelayL = targetDL; smDelayR = targetDR; }
+
+            if (lastChamberIdx != 2)
+            {
+                chamberInHpf.setHighPass (155.0f, 0.72f);
+                chamberInLpf.setLowPass  (10200.0f, 0.72f);
+                lastChamberIdx = 2;
+            }
+
+            static constexpr std::array<float, 8> comboDelays { 24.1f, 31.3f, 39.7f, 48.7f, 58.9f, 70.1f, 82.3f, 96.7f };
+            if (lastFdnIdx != 2 || std::abs (decayParam - lastFdnDecay) > 0.003f)
+            {
+                chamberFdn.setProfile (comboDelays, 2.70f * decayParam, 0.24f, 0.46f, 155.0f);
+                lastFdnIdx   = 2;
+                lastFdnDecay = decayParam;
+            }
+
+            float* dlyBufL = dlyStorage.data();
+            float* dlyBufR = dlyBufL + dlyBufSize;
+            size_t wp = dlyWritePos;
+            const size_t lMask = dlyMask;
+            const float maxD = static_cast<float> (dlyBufSize - 4);
+            float lSib0 = dlySibEnv[0], lSib1 = dlySibEnv[1], lSibRef = dlySibRef;
+            const float lSAtk = dlySibAtk, lSRel = dlySibRel;
+
+            auto readRing = [lMask, maxD] (const float* buf, size_t curWp, float delaySamples) noexcept -> float
+            {
+                const float d = std::clamp (delaySamples, 1.0f, maxD);
+                const auto dInt = static_cast<size_t> (d);
+                const float frac = d - static_cast<float> (dInt);
+                const size_t idx0 = (curWp - dInt) & lMask;
+                const size_t idx1 = (idx0 - 1) & lMask;
+                return buf[idx0] + frac * (buf[idx1] - buf[idx0]);
+            };
+
+            for (int i = 0; i < numSamples; ++i)
+            {
+                if (dlyMoving)
+                {
+                    smDelayL += smoothCoeff * (targetDL - smDelayL);
+                    smDelayR += smoothCoeff * (targetDR - smDelayR);
+                }
+
+                // 1. De-esser paralelo suave (6.8 kHz) en la entrada del combo Delay + Reverb
+                float inL = sL[i], inR = sR[i];
+                const float dryRef = 0.5f * (std::abs (fL[i]) + std::abs (fR[i]));
+                lSibRef += ((dryRef > lSibRef) ? lSAtk : lSRel) * (dryRef - lSibRef);
+                const float sibTh = 0.003f + lSibRef * 0.14f;
+                const float invSr = 1.0f / (lSibRef + 0.025f);
+                const float sbL = dlySibBp.processSample (0, inL);
+                lSib0 += ((std::abs (sbL) > lSib0) ? lSAtk : lSRel) * (std::abs (sbL) - lSib0);
+                inL -= sbL * std::clamp (std::max (0.0f, lSib0 - sibTh) * invSr * 2.10f, 0.0f, 0.48f);
+                const float sbR = dlySibBp.processSample (1, inR);
+                lSib1 += ((std::abs (sbR) > lSib1) ? lSAtk : lSRel) * (std::abs (sbR) - lSib1);
+                inR -= sbR * std::clamp (std::max (0.0f, lSib1 - sibTh) * invSr * 2.10f, 0.0f, 0.48f);
+
+                // 2. Ping-Pong Sync Delay limpio
+                const float rawL  = readRing (dlyBufL, wp, smDelayL);
+                const float rawR  = readRing (dlyBufR, wp, smDelayR);
+                const float tapL  = dlyLp.processSample (0, dlyHp.processSample (0, rawL));
+                const float tapR  = dlyLp.processSample (1, dlyHp.processSample (1, rawR));
+
+                dlyBufL[wp] = AnalogDspFast::fastTanh ((inL * 0.78f + tapR * fb) * 1.02f) * 0.98f;
+                dlyBufR[wp] = AnalogDspFast::fastTanh ((inR * 0.78f + tapL * fb) * 1.02f) * 0.98f;
+                wp = (wp + 1) & lMask;
+
+                // 3. Los ecos entran al difusor + FDN Modern Plate/Hall (Delay -> Reverb en serie/hibrido)
+                float revInL = chamberInLpf.processSample (0, chamberInHpf.processSample (0, tapL * 0.78f + inL * 0.24f));
+                float revInR = chamberInLpf.processSample (1, chamberInHpf.processSample (1, tapR * 0.78f + inR * 0.24f));
+                chamberDiffuser.processStereo (revInL, revInR, 0.58f);
+
+                float revOutL = 0.0f, revOutR = 0.0f;
+                chamberFdn.processStereo (revInL, revInR, revOutL, revOutR);
+
+                sL[i] = tapL * 0.52f + revOutL * 0.76f;
+                sR[i] = tapR * 0.52f + revOutR * 0.76f;
+            }
+            dlyWritePos = wp;
+            dlySibEnv[0] = lSib0; dlySibEnv[1] = lSib1; dlySibRef = lSibRef;
+
+            chamberSubHpf.processStereoBlock  (sL, sR, numSamples);
+            chamberBoomDip.processStereoBlock (sL, sR, numSamples);
+
+            float lDuck = duckEnv;
+            const float lDAtk = duckAtkCoeff, lDRel = duckRelCoeff;
+            const float midGain  = 0.5f * sendMix;
+            const float sideGain = 0.5f * stereoWidth * sendMix;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float dryRef = 0.5f * (std::abs (fL[i]) + std::abs (fR[i]));
+                lDuck += ((dryRef > lDuck) ? lDAtk : lDRel) * (dryRef - lDuck);
+                const float duckGain = 1.0f / (1.0f + lDuck * 4.8f);
+
+                const float cL = sL[i] * duckGain;
+                const float cR = sR[i] * duckGain;
+                const float mid  = (cL + cR) * midGain;
+                const float side = (cL - cR) * sideGain;
+                mL[i] += mid + side;
+                mR[i] += mid - side;
+            }
+            duckEnv = lDuck;
+            return;
+        }
+
         const float preMs = std::clamp (timeOrPreMs, 0.0f, 180.0f);
         const float targetPreSamples = std::clamp ((preMs + extraMs) * 0.001f * fs, 0.0f, preDelay.getMaxDelaySamples());
         if (! preDelayInit)
@@ -1566,40 +1697,35 @@ public:
 
         if (cfg.sourceIdx != lastPhaseSrcIdx)
         {
+            // v2.2.0: 1:CLOSE 100% fiel a la consola (sin EQ oculto mainMicVoice); solo fisica real de distancia y sala
+            mainMicVoice.setBypass();
             float pairCut = 130.0f, farCut = 175.0f;
             switch (std::clamp (cfg.sourceIdx, 0, 6))
             {
                 case 0:
                     pairCut = 170.0f; farCut = 230.0f;
-                    // Aire sedoso sobre 11.5 kHz en CLOSE y control sutil en sala para evitar "S" chillonas
-                    mainMicVoice.setHighShelf (11500.0f, 0.85f);
-                    ambMicVoice.setHighShelf  (7200.0f, -1.4f);
+                    ambMicVoice.setHighShelf (7200.0f, -1.4f);
                     break;
                 case 1:
                     pairCut = 105.0f; farCut = 145.0f;
-                    mainMicVoice.setPeak      (3500.0f, 0.9f, 0.9f);
-                    ambMicVoice.setHighShelf  (6400.0f, -2.2f);
+                    ambMicVoice.setHighShelf (6400.0f, -2.2f);
                     break;
                 case 2:
                     pairCut = 120.0f; farCut = 160.0f;
-                    mainMicVoice.setHighShelf (12500.0f, 1.1f);
-                    ambMicVoice.setHighShelf  (11500.0f, 0.9f);
+                    ambMicVoice.setBypass();
                     break;
                 case 3:
                     pairCut = 115.0f; farCut = 155.0f;
-                    mainMicVoice.setBypass();
                     ambMicVoice.setBypass();
                     break;
                 case 4:
                 case 5:
                     pairCut = 135.0f; farCut = 185.0f;
-                    mainMicVoice.setPeak      (2600.0f, 1.2f, 1.05f);
-                    ambMicVoice.setHighShelf  (7200.0f, -1.6f);
+                    ambMicVoice.setHighShelf (7200.0f, -1.6f);
                     break;
                 case 6:
                     pairCut = 175.0f; farCut = 235.0f;
-                    mainMicVoice.setLowShelf  (95.0f, 1.1f);
-                    ambMicVoice.setHighShelf  (5800.0f, -2.0f);
+                    ambMicVoice.setHighShelf (5800.0f, -2.0f);
                     break;
             }
             midPhaseHpf.setHighPass   (pairCut, 0.7071f);
