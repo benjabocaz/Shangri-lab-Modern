@@ -454,7 +454,7 @@ private:
 };
 
 //==============================================================================
-// Filtro TPT State Variable Filter (v2.0 — Bloques en registros CPU)
+// Filtro TPT State Variable Filter (v3.0 — Per-Channel Analog Tolerance + Inductor Saturation)
 //==============================================================================
 class TptSvfStereo
 {
@@ -478,149 +478,182 @@ public:
     {
         active = false;
         thirdOrderHp = false;
+        inductorK = 0.0f;
     }
 
-    void setHighPass (float freq, float q = 0.7071f, bool is18dB = false)
+    void setHighPass (float freq, float q = 0.7071f, bool is18dB = false, float tolFreqFrac = 0.0f)
     {
         active = true;
         thirdOrderHp = is18dB;
-        freq = std::clamp (freq, 18.0f, static_cast<float> (sr * 0.44));
-        const float g = std::tan (juce::MathConstants<float>::pi * freq / static_cast<float> (sr));
-        const float k = 1.0f / std::max (0.1f, q);
-        a1 = 1.0f / (1.0f + g * (g + k));
-        a2 = g * a1;
-        a3 = g * a2;
-        m0 = 1.0f; m1 = -k; m2 = -1.0f;
-        hp1Coeff = g / (1.0f + g);
-    }
-
-    void setBell (float freq, float gainDb, float q = 1.0f)
-    {
-        if (std::abs (gainDb) < 0.01f) { setBypass(); return; }
-        active = true;
-        thirdOrderHp = false;
-        freq = std::clamp (freq, 20.0f, static_cast<float> (sr * 0.44));
-        const float A = std::pow (10.0f, gainDb / 40.0f);
-        const float g = std::tan (juce::MathConstants<float>::pi * freq / static_cast<float> (sr));
-        const float k = 1.0f / (std::max (0.1f, q) * A);
-        a1 = 1.0f / (1.0f + g * (g + k));
-        a2 = g * a1;
-        a3 = g * a2;
-        m0 = 1.0f; m1 = k * (A * A - 1.0f); m2 = 0.0f;
-    }
-
-    void setLowShelf (float freq, float gainDb, float q = 0.7071f)
-    {
-        if (std::abs (gainDb) < 0.01f) { setBypass(); return; }
-        active = true;
-        thirdOrderHp = false;
-        freq = std::clamp (freq, 20.0f, static_cast<float> (sr * 0.44));
-        const float A = std::pow (10.0f, gainDb / 40.0f);
-        const float g = std::tan (juce::MathConstants<float>::pi * freq / static_cast<float> (sr)) / std::sqrt (A);
-        const float k = 1.0f / std::max (0.25f, q);
-        a1 = 1.0f / (1.0f + g * (g + k));
-        a2 = g * a1;
-        a3 = g * a2;
-        m0 = 1.0f; m1 = k * (A - 1.0f); m2 = (A * A - 1.0f);
-    }
-
-    void setHighShelf (float freq, float gainDb, float q = 0.7071f)
-    {
-        if (std::abs (gainDb) < 0.01f) { setBypass(); return; }
-        active = true;
-        thirdOrderHp = false;
-        freq = std::clamp (freq, 20.0f, static_cast<float> (sr * 0.44));
-        const float A = std::pow (10.0f, gainDb / 40.0f);
-        const float g = std::tan (juce::MathConstants<float>::pi * freq / static_cast<float> (sr)) * std::sqrt (A);
-        const float k = 1.0f / std::max (0.25f, q);
-        a1 = 1.0f / (1.0f + g * (g + k));
-        a2 = g * a1;
-        a3 = g * a2;
-        m0 = A * A; m1 = k * (1.0f - A) * A; m2 = (1.0f - A * A);
-    }
-
-    inline float processSample (int ch, float v0) noexcept
-    {
-        if (! active) return v0;
-        const auto c = static_cast<size_t> (ch & 1);
-
-        const float v3 = v0 - ic2eq[c];
-        const float v1 = a1 * ic1eq[c] + a2 * v3;
-        const float v2 = ic2eq[c] + a2 * ic1eq[c] + a3 * v3;
-        ic1eq[c] = 2.0f * v1 - ic1eq[c];
-        ic2eq[c] = 2.0f * v2 - ic2eq[c];
-
-        float out = m0 * v0 + m1 * v1 + m2 * v2;
-
-        if (thirdOrderHp)
+        inductorK = 0.0f;
+        for (size_t c = 0; c < 2; ++c)
         {
-            const float lp = hp1State[c] + hp1Coeff * (out - hp1State[c]);
-            hp1State[c] = 2.0f * lp - hp1State[c];
-            out -= lp;
+            const float fMul = (c == 0) ? (1.0f + tolFreqFrac) : (1.0f - tolFreqFrac);
+            const float f = std::clamp (freq * fMul, 18.0f, static_cast<float> (sr * 0.44));
+            const float g = std::tan (juce::MathConstants<float>::pi * f / static_cast<float> (sr));
+            const float k = 1.0f / std::max (0.1f, q);
+            a1[c] = 1.0f / (1.0f + g * (g + k));
+            a2[c] = g * a1[c];
+            a3[c] = g * a2[c];
+            m0[c] = 1.0f; m1[c] = -k; m2[c] = -1.0f;
+            hp1Coeff[c] = g / (1.0f + g);
         }
-        return out;
+    }
+
+    void setBell (float freq, float gainDb, float q = 1.0f,
+                  float tolFreqFrac = 0.0f, float tolGainDb = 0.0f, float inductorSat = 0.0f)
+    {
+        if (std::abs (gainDb) < 0.01f) { setBypass(); return; }
+        active = true;
+        thirdOrderHp = false;
+        inductorK = std::clamp (inductorSat, 0.0f, 0.25f);
+        for (size_t c = 0; c < 2; ++c)
+        {
+            const float fMul = (c == 0) ? (1.0f + tolFreqFrac) : (1.0f - tolFreqFrac);
+            const float gAdd = (c == 0) ? tolGainDb : -tolGainDb;
+            const float f = std::clamp (freq * fMul, 20.0f, static_cast<float> (sr * 0.44));
+            const float A = std::pow (10.0f, (gainDb + gAdd) / 40.0f);
+            const float g = std::tan (juce::MathConstants<float>::pi * f / static_cast<float> (sr));
+            const float k = 1.0f / (std::max (0.1f, q) * A);
+            a1[c] = 1.0f / (1.0f + g * (g + k));
+            a2[c] = g * a1[c];
+            a3[c] = g * a2[c];
+            m0[c] = 1.0f; m1[c] = k * (A * A - 1.0f); m2[c] = 0.0f;
+        }
+    }
+
+    void setLowShelf (float freq, float gainDb, float q = 0.7071f,
+                      float tolFreqFrac = 0.0f, float tolGainDb = 0.0f, float inductorSat = 0.0f)
+    {
+        if (std::abs (gainDb) < 0.01f) { setBypass(); return; }
+        active = true;
+        thirdOrderHp = false;
+        inductorK = std::clamp (inductorSat, 0.0f, 0.25f);
+        for (size_t c = 0; c < 2; ++c)
+        {
+            const float fMul = (c == 0) ? (1.0f + tolFreqFrac) : (1.0f - tolFreqFrac);
+            const float gAdd = (c == 0) ? tolGainDb : -tolGainDb;
+            const float f = std::clamp (freq * fMul, 20.0f, static_cast<float> (sr * 0.44));
+            const float A = std::pow (10.0f, (gainDb + gAdd) / 40.0f);
+            const float g = std::tan (juce::MathConstants<float>::pi * f / static_cast<float> (sr)) / std::sqrt (A);
+            const float k = 1.0f / std::max (0.25f, q);
+            a1[c] = 1.0f / (1.0f + g * (g + k));
+            a2[c] = g * a1[c];
+            a3[c] = g * a2[c];
+            m0[c] = 1.0f; m1[c] = k * (A - 1.0f); m2[c] = (A * A - 1.0f);
+        }
+    }
+
+    void setHighShelf (float freq, float gainDb, float q = 0.7071f,
+                       float tolFreqFrac = 0.0f, float tolGainDb = 0.0f)
+    {
+        if (std::abs (gainDb) < 0.01f) { setBypass(); return; }
+        active = true;
+        thirdOrderHp = false;
+        inductorK = 0.0f;
+        for (size_t c = 0; c < 2; ++c)
+        {
+            const float fMul = (c == 0) ? (1.0f + tolFreqFrac) : (1.0f - tolFreqFrac);
+            const float gAdd = (c == 0) ? tolGainDb : -tolGainDb;
+            const float f = std::clamp (freq * fMul, 20.0f, static_cast<float> (sr * 0.44));
+            const float A = std::pow (10.0f, (gainDb + gAdd) / 40.0f);
+            const float g = std::tan (juce::MathConstants<float>::pi * f / static_cast<float> (sr)) * std::sqrt (A);
+            const float k = 1.0f / std::max (0.25f, q);
+            a1[c] = 1.0f / (1.0f + g * (g + k));
+            a2[c] = g * a1[c];
+            a3[c] = g * a2[c];
+            m0[c] = A * A; m1[c] = k * (1.0f - A) * A; m2[c] = (1.0f - A * A);
+        }
     }
 
     inline void processStereoBlock (float* L, float* R, int numSamples) noexcept
     {
         if (! active) return;
 
-        const float la1 = a1, la2 = a2, la3 = a3;
-        const float lm0 = m0, lm1 = m1, lm2 = m2;
+        const float la1L = a1[0], la2L = a2[0], la3L = a3[0];
+        const float lm0L = m0[0], lm1L = m1[0], lm2L = m2[0];
+        const float la1R = a1[1], la2R = a2[1], la3R = a3[1];
+        const float lm0R = m0[1], lm1R = m1[1], lm2R = m2[1];
         float ic1L = ic1eq[0], ic2L = ic2eq[0];
         float ic1R = ic1eq[1], ic2R = ic2eq[1];
 
-        if (! thirdOrderHp)
+        if (thirdOrderHp)
         {
-            for (int i = 0; i < numSamples; ++i)
-            {
-                const float v0L = L[i];
-                const float v3L = v0L - ic2L;
-                const float v1L = la1 * ic1L + la2 * v3L;
-                const float v2L = ic2L + la2 * ic1L + la3 * v3L;
-                ic1L = 2.0f * v1L - ic1L;
-                ic2L = 2.0f * v2L - ic2L;
-                L[i] = lm0 * v0L + lm1 * v1L + lm2 * v2L;
-
-                const float v0R = R[i];
-                const float v3R = v0R - ic2R;
-                const float v1R = la1 * ic1R + la2 * v3R;
-                const float v2R = ic2R + la2 * ic1R + la3 * v3R;
-                ic1R = 2.0f * v1R - ic1R;
-                ic2R = 2.0f * v2R - ic2R;
-                R[i] = lm0 * v0R + lm1 * v1R + lm2 * v2R;
-            }
-        }
-        else
-        {
-            const float lhp1 = hp1Coeff;
+            const float lhpL = hp1Coeff[0], lhpR = hp1Coeff[1];
             float hpL = hp1State[0], hpR = hp1State[1];
             for (int i = 0; i < numSamples; ++i)
             {
                 const float v0L = L[i];
                 const float v3L = v0L - ic2L;
-                const float v1L = la1 * ic1L + la2 * v3L;
-                const float v2L = ic2L + la2 * ic1L + la3 * v3L;
+                const float v1L = la1L * ic1L + la2L * v3L;
+                const float v2L = ic2L + la2L * ic1L + la3L * v3L;
                 ic1L = 2.0f * v1L - ic1L;
                 ic2L = 2.0f * v2L - ic2L;
-                float outL = lm0 * v0L + lm1 * v1L + lm2 * v2L;
-                const float lpL = hpL + lhp1 * (outL - hpL);
+                float outL = lm0L * v0L + lm1L * v1L + lm2L * v2L;
+                const float lpL = hpL + lhpL * (outL - hpL);
                 hpL = 2.0f * lpL - hpL;
                 L[i] = outL - lpL;
 
                 const float v0R = R[i];
                 const float v3R = v0R - ic2R;
-                const float v1R = la1 * ic1R + la2 * v3R;
-                const float v2R = ic2R + la2 * ic1R + la3 * v3R;
+                const float v1R = la1R * ic1R + la2R * v3R;
+                const float v2R = ic2R + la2R * ic1R + la3R * v3R;
                 ic1R = 2.0f * v1R - ic1R;
                 ic2R = 2.0f * v2R - ic2R;
-                float outR = lm0 * v0R + lm1 * v1R + lm2 * v2R;
-                const float lpR = hpR + lhp1 * (outR - hpR);
+                float outR = lm0R * v0R + lm1R * v1R + lm2R * v2R;
+                const float lpR = hpR + lhpR * (outR - hpR);
                 hpR = 2.0f * lpR - hpR;
                 R[i] = outR - lpR;
             }
             hp1State[0] = hpL;
             hp1State[1] = hpR;
+        }
+        else if (inductorK > 0.0005f)
+        {
+            // Micro-saturacion dentro del inductor resonante (nodo bandpass v1):
+            // aporta densidad harmonica musical proporcional al boost sin tocar la fase lineal
+            const float kInd = inductorK;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float v0L = L[i];
+                const float v3L = v0L - ic2L;
+                float v1L = la1L * ic1L + la2L * v3L;
+                const float v2L = ic2L + la2L * ic1L + la3L * v3L;
+                const float v1SatL = v1L / (1.0f + kInd * v1L * v1L);
+                ic1L = 2.0f * v1SatL - ic1L;
+                ic2L = 2.0f * v2L - ic2L;
+                L[i] = lm0L * v0L + lm1L * v1SatL + lm2L * v2L;
+
+                const float v0R = R[i];
+                const float v3R = v0R - ic2R;
+                float v1R = la1R * ic1R + la2R * v3R;
+                const float v2R = ic2R + la2R * ic1R + la3R * v3R;
+                const float v1SatR = v1R / (1.0f + kInd * v1R * v1R);
+                ic1R = 2.0f * v1SatR - ic1R;
+                ic2R = 2.0f * v2R - ic2R;
+                R[i] = lm0R * v0R + lm1R * v1SatR + lm2R * v2R;
+            }
+        }
+        else
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float v0L = L[i];
+                const float v3L = v0L - ic2L;
+                const float v1L = la1L * ic1L + la2L * v3L;
+                const float v2L = ic2L + la2L * ic1L + la3L * v3L;
+                ic1L = 2.0f * v1L - ic1L;
+                ic2L = 2.0f * v2L - ic2L;
+                L[i] = lm0L * v0L + lm1L * v1L + lm2L * v2L;
+
+                const float v0R = R[i];
+                const float v3R = v0R - ic2R;
+                const float v1R = la1R * ic1R + la2R * v3R;
+                const float v2R = ic2R + la2R * ic1R + la3R * v3R;
+                ic1R = 2.0f * v1R - ic1R;
+                ic2R = 2.0f * v2R - ic2R;
+                R[i] = lm0R * v0R + lm1R * v1R + lm2R * v2R;
+            }
         }
 
         ic1eq[0] = ic1L; ic2eq[0] = ic2L;
@@ -631,9 +664,10 @@ private:
     double sr = 44100.0;
     bool active = false;
     bool thirdOrderHp = false;
-    float a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
-    float m0 = 1.0f, m1 = 0.0f, m2 = 0.0f;
-    float hp1Coeff = 0.0f;
+    float inductorK = 0.0f;
+    std::array<float, 2> a1 { 0.0f, 0.0f }, a2 { 0.0f, 0.0f }, a3 { 0.0f, 0.0f };
+    std::array<float, 2> m0 { 1.0f, 1.0f }, m1 { 0.0f, 0.0f }, m2 { 0.0f, 0.0f };
+    std::array<float, 2> hp1Coeff { 0.0f, 0.0f };
     std::array<float, 2> ic1eq { 0.0f, 0.0f };
     std::array<float, 2> ic2eq { 0.0f, 0.0f };
     std::array<float, 2> hp1State { 0.0f, 0.0f };
@@ -834,7 +868,11 @@ public:
     void prepare (double sampleRate)
     {
         const double sr = sampleRate > 0.0 ? sampleRate : 88200.0;
-        dcCoeff = std::exp (-juce::MathConstants<float>::twoPi * 5.0f / static_cast<float> (sr));
+        const float fs = static_cast<float> (sr);
+        dcCoeff     = std::exp (-juce::MathConstants<float>::twoPi * 5.0f / fs);
+        fluxCoeffEp = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 118.0f / fs);
+        fluxCoeffTb = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 96.0f  / fs);
+        hystCoeff   = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 340.0f / fs);
         reset();
     }
 
@@ -842,6 +880,8 @@ public:
     {
         dcIn.fill (0.0f);
         dcOut.fill (0.0f);
+        fluxState.fill (0.0f);
+        hystState.fill (0.0f);
     }
 
     void processStereoBlock (float* L, float* R, size_t numSamples, int circuit, float glueAmount) noexcept
@@ -849,55 +889,91 @@ public:
         const float g = std::clamp (glueAmount, 0.0f, 1.0f);
         if (g <= 0.003f || numSamples == 0) return;
 
-        const float gc = std::sqrt (g);
+        const float gc   = std::sqrt (g);
         const float lDcC = dcCoeff;
+        const float lHys = hystCoeff;
         float* ptrs[2] { L, R };
 
-        if (circuit == 0 || circuit == 1)
+        // Micro-asimetria fisica L vs R (+-1.2% tolerancia de transformador/valvula)
+        static constexpr std::array<float, 2> chTol { 1.012f, 0.988f };
+
+        if (circuit == 0 || circuit == 1) // EP-1: Transformador V/f (satura redondo en graves, limpia agudos) + Valvula suave
         {
-            const float pre    = 0.25f + gc * 0.20f;
-            const float bias   = 0.020f * gc;
+            const float lFlx   = fluxCoeffEp;
+            const float coreG  = 1.0f + gc * 2.15f;
+            const float coreB  = 0.11f * gc;
+            const float coreBt = AnalogDspFast::fastTanh (coreB);
+            const float invCrS = 1.0f / (coreG * std::max (0.28f, 1.0f - coreBt * coreBt));
+
+            const float pre    = 0.28f + gc * 0.24f;
+            const float bias   = 0.024f * gc;
             const float bTanh  = AnalogDspFast::fastTanh (bias);
             const float invPS  = 1.0f / (pre * std::max (0.25f, 1.0f - bTanh * bTanh));
 
             for (size_t c = 0; c < 2; ++c)
             {
                 float* data = ptrs[c];
-                float lIn = dcIn[c], lOut = dcOut[c];
+                float lIn = dcIn[c], lOut = dcOut[c], lFl = fluxState[c], lHy = hystState[c];
+                const float cCoreG = coreG * chTol[c];
+                const float cInvCr = invCrS / chTol[c];
+
                 for (size_t i = 0; i < numSamples; ++i)
                 {
-                    const float y  = (AnalogDspFast::fastTanh (data[i] * pre + bias) - bTanh) * invPS;
+                    const float x = data[i];
+                    // B ~ V/f: el nucleo magnetico integra y satura los graves antes que los agudos
+                    lFl += lFlx * (x - lFl);
+                    const float hi = x - lFl;
+                    const float satF = (AnalogDspFast::fastTanh (lFl * cCoreG + coreB) - coreBt) * cInvCr;
+                    lHy += lHys * (satF - lHy);
+                    const float iron = hi + (0.72f * satF + 0.28f * lHy);
+
+                    const float y  = (AnalogDspFast::fastTanh (iron * pre + bias) - bTanh) * invPS;
                     const float dc = y - lIn + lDcC * lOut;
                     lIn = y; lOut = dc;
                     data[i] = dc;
                 }
-                dcIn[c] = lIn; dcOut[c] = lOut;
+                dcIn[c] = lIn; dcOut[c] = lOut; fluxState[c] = lFl; hystState[c] = lHy;
             }
         }
-        else if (circuit == 2)
+        else if (circuit == 2) // Modern Solid-State: discreto rapido + ligero nucleo de salida
         {
-            const float pre    = 1.0f + gc * 2.65f;
+            const float lFlx   = fluxCoeffEp;
+            const float coreG  = 1.0f + gc * 0.95f;
+            const float invCrG = 1.0f / coreG;
+            const float pre    = 1.0f + gc * 2.55f;
             const float invPre = 1.0f / pre;
 
             for (size_t c = 0; c < 2; ++c)
             {
                 float* data = ptrs[c];
-                float lIn = dcIn[c], lOut = dcOut[c];
+                float lIn = dcIn[c], lOut = dcOut[c], lFl = fluxState[c];
+                const float cPre = pre * chTol[c];
+                const float cInv = invPre / chTol[c];
+
                 for (size_t i = 0; i < numSamples; ++i)
                 {
-                    const float xIn = data[i] * pre;
-                    const float y   = (xIn / std::sqrt (1.0f + 0.68f * xIn * xIn)) * invPre;
+                    const float x = data[i];
+                    lFl += lFlx * (x - lFl);
+                    const float satF = AnalogDspFast::fastTanh (lFl * coreG) * invCrG;
+                    const float xIn = ((x - lFl) + satF) * cPre;
+                    const float y   = (xIn / std::sqrt (1.0f + 0.65f * xIn * xIn)) * cInv;
                     const float dc  = y - lIn + lDcC * lOut;
                     lIn = y; lOut = dc;
                     data[i] = dc;
                 }
-                dcIn[c] = lIn; dcOut[c] = lOut;
+                dcIn[c] = lIn; dcOut[c] = lOut; fluxState[c] = lFl;
             }
         }
-        else
+        else // 3: Hi-Fi Tube: Transformador V/f profundo (96 Hz) + doble triodo asimetrico
         {
-            const float pre    = 1.0f + gc * 2.85f;
-            const float bias1  = 0.24f * gc;
+            const float lFlx   = fluxCoeffTb;
+            const float coreG  = 1.0f + gc * 2.55f;
+            const float coreB  = 0.14f * gc;
+            const float coreBt = AnalogDspFast::fastTanh (coreB);
+            const float invCrS = 1.0f / (coreG * std::max (0.25f, 1.0f - coreBt * coreBt));
+
+            const float pre    = 1.0f + gc * 2.65f;
+            const float bias1  = 0.22f * gc;
             const float b1Tanh = AnalogDspFast::fastTanh (bias1);
             const float invPS1 = 0.82f / (pre * std::max (0.25f, 1.0f - b1Tanh * b1Tanh));
 
@@ -909,25 +985,36 @@ public:
             for (size_t c = 0; c < 2; ++c)
             {
                 float* data = ptrs[c];
-                float lIn = dcIn[c], lOut = dcOut[c];
+                float lIn = dcIn[c], lOut = dcOut[c], lFl = fluxState[c], lHy = hystState[c];
+                const float cCoreG = coreG * chTol[c];
+                const float cInvCr = invCrS / chTol[c];
+
                 for (size_t i = 0; i < numSamples; ++i)
                 {
-                    const float x  = data[i];
-                    const float y  = (AnalogDspFast::fastTanh (x * pre + bias1) - b1Tanh) * invPS1
-                                   + (AnalogDspFast::fastTanh (x * pre2 + bias2) - b2Tanh) * invPS2;
+                    const float x = data[i];
+                    lFl += lFlx * (x - lFl);
+                    const float hi = x - lFl;
+                    const float satF = (AnalogDspFast::fastTanh (lFl * cCoreG + coreB) - coreBt) * cInvCr;
+                    lHy += lHys * (satF - lHy);
+                    const float iron = hi + (0.68f * satF + 0.32f * lHy);
+
+                    const float y  = (AnalogDspFast::fastTanh (iron * pre + bias1) - b1Tanh) * invPS1
+                                   + (AnalogDspFast::fastTanh (iron * pre2 + bias2) - b2Tanh) * invPS2;
                     const float dc = y - lIn + lDcC * lOut;
                     lIn = y; lOut = dc;
                     data[i] = dc;
                 }
-                dcIn[c] = lIn; dcOut[c] = lOut;
+                dcIn[c] = lIn; dcOut[c] = lOut; fluxState[c] = lFl; hystState[c] = lHy;
             }
         }
     }
 
 private:
-    float dcCoeff = 0.9996f;
+    float dcCoeff = 0.9996f, fluxCoeffEp = 0.008f, fluxCoeffTb = 0.0068f, hystCoeff = 0.024f;
     std::array<float, 2> dcIn { 0.0f, 0.0f };
     std::array<float, 2> dcOut { 0.0f, 0.0f };
+    std::array<float, 2> fluxState { 0.0f, 0.0f };
+    std::array<float, 2> hystState { 0.0f, 0.0f };
 };
 
 //==============================================================================
@@ -1420,34 +1507,41 @@ public:
         const int model = std::clamp (eqModel, 0, 3);
         popMudDip.setBypass();
 
+        // Micro-tolerancias analogicas L/R + saturacion dentro del inductor en boosts de Low/Mid
+        const float tolF = (model == 0) ? 0.0045f : ((model == 3) ? 0.0085f : 0.0115f);
+        const float tolG = (model == 0) ? 0.04f   : ((model == 3) ? 0.08f   : 0.11f);
+        const float indScale = (model == 0) ? 0.004f : ((model == 3) ? 0.008f : 0.014f);
+        const float indLow   = (lowDb > 0.25f) ? std::clamp (lowDb * indScale, 0.0f, 0.14f) : 0.0f;
+        const float indMid   = (midDb > 0.25f) ? std::clamp (midDb * indScale, 0.0f, 0.14f) : 0.0f;
+
         if (hpfHz > 22.0f)
-            hpf.setHighPass (hpfHz, (model == 0 || model == 3) ? 0.78f : 0.7071f, (model == 0 || model == 3));
+            hpf.setHighPass (hpfHz, (model == 0 || model == 3) ? 0.78f : 0.7071f, (model == 0 || model == 3), tolF * 0.6f);
         else
             hpf.setBypass();
 
         if (model == 0)
         {
-            low.setLowShelf (fLow, lowDb, 0.7071f);
-            mid.setBell     (fMid, midDb, 1.60f);
+            low.setLowShelf (fLow, lowDb, 0.7071f, tolF, tolG, indLow);
+            mid.setBell     (fMid, midDb, 1.60f,  -tolF, tolG, indMid);
         }
         else if (model == 1)
         {
-            low.setLowShelf (fLow, lowDb, 0.48f);
-            mid.setBell     (fMid, midDb, 0.58f);
+            low.setLowShelf (fLow, lowDb, 0.48f,  tolF, tolG, indLow);
+            mid.setBell     (fMid, midDb, 0.58f, -tolF, tolG, indMid);
         }
         else if (model == 2)
         {
-            low.setLowShelf (fLow * 0.92f, lowDb * 1.08f, 0.60f);
+            low.setLowShelf (fLow * 0.92f, lowDb * 1.08f, 0.60f, tolF, tolG, indLow);
             if (lowDb > 0.25f)
-                popMudDip.setBell (fLow * 2.20f, -lowDb * 0.34f, 1.15f);
-            mid.setBell (fMid, midDb, 0.92f);
+                popMudDip.setBell (fLow * 2.20f, -lowDb * 0.34f, 1.15f, -tolF * 0.5f, 0.0f, 0.0f);
+            mid.setBell (fMid, midDb, 0.92f, -tolF, tolG, indMid);
         }
         else
         {
             const float lowQ = 0.72f + std::abs (lowDb) * 0.045f;
             const float midQ = 0.65f + std::abs (midDb) * 0.160f;
-            low.setLowShelf (fLow, lowDb, lowQ);
-            mid.setBell     (fMid, midDb, midQ);
+            low.setLowShelf (fLow, lowDb, lowQ,  tolF, tolG, indLow);
+            mid.setBell     (fMid, midDb, midQ, -tolF, tolG, indMid);
         }
     }
 
@@ -1487,16 +1581,19 @@ public:
         const float fHigh = highFreqs[static_cast<size_t> (std::clamp (highFreqIdx, 0, 2))];
         const int model = std::clamp (eqModel, 0, 3);
 
+        const float tolF = (model == 0) ? 0.0045f : ((model == 3) ? 0.0085f : 0.0110f);
+        const float tolG = (model == 0) ? 0.04f   : ((model == 3) ? 0.08f   : 0.10f);
+
         if (model == 0)
-            high.setHighShelf (fHigh, highDb, 0.7071f);
+            high.setHighShelf (fHigh, highDb, 0.7071f, tolF, tolG);
         else if (model == 1)
-            high.setHighShelf (fHigh, highDb, 0.48f);
+            high.setHighShelf (fHigh, highDb, 0.48f,   tolF, tolG);
         else if (model == 2)
-            high.setHighShelf (fHigh * 0.85f, highDb * 1.12f, 0.52f);
+            high.setHighShelf (fHigh * 0.85f, highDb * 1.12f, 0.52f, tolF, tolG);
         else
         {
             const float highQ = 0.72f + std::abs (highDb) * 0.045f;
-            high.setHighShelf (fHigh, highDb, highQ);
+            high.setHighShelf (fHigh, highDb, highQ, tolF, tolG);
         }
 
         anyActive = high.isActive();
@@ -1825,8 +1922,12 @@ private:
                 grR = calcGr (env1, sEnv1, std::abs (detR));
             }
 
-            const float compL = inL * AnalogDspFast::fastDbToGain (-grL) * makeupLin;
-            const float compR = inR * AnalogDspFast::fastDbToGain (-grR) * makeupLin;
+            // Etapa de salida VCA/transformador constante (peso y presencia incluso a 0-1 dB GR)
+            float compL = inL * AnalogDspFast::fastDbToGain (-grL) * makeupLin;
+            float compR = inR * AnalogDspFast::fastDbToGain (-grR) * makeupLin;
+            const float stageDrv = 1.06f + std::clamp (0.5f * (grL + grR) * 0.025f, 0.0f, 0.28f);
+            compL = AnalogDspFast::fastTanh (compL * stageDrv) / stageDrv;
+            compR = AnalogDspFast::fastTanh (compR * stageDrv) / stageDrv;
 
             L[i] = inL * dryMix + compL * wetMix;
             R[i] = inR * dryMix + compR * wetMix;
@@ -2086,6 +2187,22 @@ public:
             runEqLinear1x();
             runNonlinearStage();
             runDynamics1x();
+        }
+
+        // Micro-crosstalk inductivo de consola analogica (-62 dB) + tolerancia de bus L/R (+-0.06 dB)
+        if (preampActive || s.eqOn || s.compOn)
+        {
+            constexpr float xtalk = 0.00079f; // -62 dB
+            constexpr float keep  = 1.0f - xtalk;
+            constexpr float trimL = 1.0069f;  // +0.06 dB
+            constexpr float trimR = 0.9931f;  // -0.06 dB
+            for (int i = 0; i < n; ++i)
+            {
+                const float oL = ptrL[i];
+                const float oR = ptrR[i];
+                ptrL[i] = (oL * keep + oR * xtalk) * trimL;
+                ptrR[i] = (oR * keep + oL * xtalk) * trimR;
+            }
         }
     }
 
