@@ -394,7 +394,7 @@ const juce::Image& SharedModernAssets::getOrCreateEditorBg (int width, int heigh
         titleFont.setExtraKerningFactor (0.02f);
         g.setFont (titleFont);
 
-        const juce::String neonTitle ("Shangri-Lab Moderna");
+        const juce::String neonTitle ("Shangri-Lab Moderna 2");
         const auto titleRect = juce::Rectangle<float> (static_cast<float> (header.getX()) + 14.0f,
                                                        static_cast<float> (header.getY()) + 2.0f,
                                                        360.0f, 38.0f);
@@ -439,7 +439,7 @@ const juce::Image& SharedModernAssets::getOrCreateEditorBg (int width, int heigh
 
     g.setColour (juce::Colour (0xff78c8ff).withAlpha (0.90f));
     g.setFont (juce::Font (juce::FontOptions (8.9f).withStyle ("Bold")));
-    g.drawText ("HI-FI MODERN ROOMS  |  DIM-D & MICROSHIFT STAGE  |  EP-1 & OTT",
+    g.drawText ("HYBRID 16-LINE 3D STAGE  |  BBD DIM-D & SYNC MICROSHIFT  |  V/f EP-1",
                 juce::Rectangle<int> (header.getX() + 15, header.getY() + 42, 360, 16), juce::Justification::centredLeft);
 
     auto presetBar = bounds.removeFromTop (32);
