@@ -41,10 +41,34 @@ public:
     float getOutputVuDb() const { return outputVuDb.load (std::memory_order_relaxed); }
     float getCompGrDb() const   { return consoleChain.getMainCompGrDb(); }
 
-    // Mascara de 4 bits para Solo Multiple (bit 0 = mic 1 .. bit 3 = mic 4; 0 = sin solo)
     void setSoloMask (std::uint8_t mask) { soloMask.store (mask & 0x0Fu, std::memory_order_relaxed); }
     std::uint8_t getSoloMask() const     { return soloMask.load (std::memory_order_relaxed); }
 
+    std::uint32_t getStateRevision() const noexcept { return stateRevision.load (std::memory_order_relaxed); }
+
+    // Monitoreo MONO rapido en Master
+    void setMonoCheck (bool mono) noexcept { monoCheckAtomic.store (mono, std::memory_order_relaxed); }
+    bool isMonoCheck() const noexcept      { return monoCheckAtomic.load (std::memory_order_relaxed); }
+
+    // Undo / Redo interno
+    bool canUndo() const noexcept { return undoManager.canUndo(); }
+    bool canRedo() const noexcept { return undoManager.canRedo(); }
+    void performUndo();
+    void performRedo();
+    void beginUndoTransaction (const juce::String& name = {}) { undoManager.beginNewTransaction (name); }
+
+    // Comparador A / B en memoria (0% CPU, sobrevive al cerrar ventana)
+    int  getActiveAbSlot() const noexcept { return activeAbSlot; }
+    void selectAbSlot (int slotIdx);
+    void copyActiveAbToOther();
+
+    // Gestor de Presets y Packs (.shpreset en ~/Library/Audio/Presets/Ben Bocaz Audio/Shangri-Lab Moderna)
+    static juce::File getPresetsRootFolder();
+    bool savePresetToFile (const juce::File& file);
+    bool loadPresetFromFile (const juce::File& file, bool keepIoGains);
+
+    // undoManager DEBE declararse antes que apvts para orden de construccion/destruccion seguro
+    juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;
 
 private:
@@ -82,6 +106,13 @@ private:
 
     std::atomic<float> outputVuDb { -60.0f };
     std::atomic<std::uint8_t> soloMask { 0 };
+    std::atomic<bool> monoCheckAtomic { false };
+    std::atomic<std::uint32_t> stateRevision { 0 };
+    std::atomic<bool> needsFilterRefresh { false };
+
+    std::array<juce::ValueTree, 2> abSlots;
+    int  activeAbSlot = 0;
+    bool abInitialized = false;
 
     // Punteros cacheados de APVTS (cero busquedas de strings en el hilo de audio)
     std::atomic<float>* pMode = nullptr;
@@ -102,6 +133,7 @@ private:
     std::atomic<float>* pMic2DimMode = nullptr;
     std::atomic<float>* pFarShiftMode = nullptr;
     std::atomic<float>* pPairSpread = nullptr;
+    std::atomic<float>* pRoomAttack = nullptr;
     std::atomic<float>* pRoomAirTail = nullptr;
 
     std::atomic<float>* pSource = nullptr;
@@ -134,6 +166,10 @@ private:
     std::atomic<float>* pEqHigh = nullptr;
     std::atomic<float>* pEqAir = nullptr;
 
+    // EQ independiente por microfono (indices 0..2 = Mic 2, Mic 3, Mic 4)
+    std::array<std::atomic<float>*, 3> pMicEqOn {}, pMicEqType {}, pMicEqHpf {};
+    std::array<std::atomic<float>*, 3> pMicEqLowFreq {}, pMicEqLow {}, pMicEqMidFreq {}, pMicEqMid {}, pMicEqHighFreq {}, pMicEqHigh {};
+
     std::atomic<float>* pCompOn = nullptr;
     std::atomic<float>* pCompType = nullptr;
     std::atomic<float>* pCompThresh = nullptr;
@@ -151,12 +187,26 @@ private:
     int lastSrcIdx = -1, lastMonIdx = -1, lastPreampCircuit = -1;
     float lastDrvAmt = -1.0f;
     float lastOffAxis = -1.0f;
+    bool lastMainStereo = false;
     int lastEqType = -1, lastLowF = -1, lastMidF = -1, lastHighF = -1;
     float lastHpf = -1.0f, lastLow = -99.0f, lastMid = -99.0f, lastHigh = -99.0f, lastAir = -1.0f;
+
+    struct MicEqCache
+    {
+        bool on = false;
+        int type = -1, lowF = -1, midF = -1, highF = -1;
+        float hpf = -1.0f, low = -99.0f, mid = -99.0f, high = -99.0f;
+    };
+    std::array<MicEqCache, 3> lastMicEq {};
+
     int lastCompType = -1;
     float lastThresh = -99.0f;
     bool lastScLink = false, lastScFilter = false;
     bool lastHqMode = true;
+
+    // Smart Auto-Sleep en silencios (0.0% CPU en pistas en reposo; 0 colas cortadas!)
+    int  silentSamplesCount = 0;
+    bool isSleeping = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ShangriLabModernProcessor)
 };
