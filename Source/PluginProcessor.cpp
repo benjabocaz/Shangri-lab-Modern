@@ -61,8 +61,9 @@ ShangriLabModernProcessor::ShangriLabModernProcessor()
     pRoomAttack      = apvts.getRawParameterValue ("roomAttack");
     pRoomAirTail     = apvts.getRawParameterValue ("roomAirTail");
 
-    pSource          = apvts.getRawParameterValue ("source");
-    pMonitorType     = apvts.getRawParameterValue ("monitorType");
+    pSource           = apvts.getRawParameterValue ("source");
+    pMonitorType      = apvts.getRawParameterValue ("monitorType");
+    pTranslationModel = apvts.getRawParameterValue ("translationModel");
     pRoom            = apvts.getRawParameterValue ("room");
     pWalls           = apvts.getRawParameterValue ("walls");
     pPreampCircuit   = apvts.getRawParameterValue ("preampCircuit");
@@ -193,10 +194,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
         "source", "Source", juce::StringArray {
             "Vocals", "Drums", "Guitar / Piano / Synth", "Monitors",
             "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)",
-            "Line / Direct", "FRFR Cab"
+            "Line / Direct", "FRFR Cab", "Translation / Lo-Fi"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "monitorType", "Monitor", juce::StringArray { "Hi-Fi Reference", "NS-10 Nearfield", "Club Sub-Monitor" }, 0));
+        "monitorType", "Monitor", juce::StringArray {
+            "Hi-Fi Reference", "NS-10 Nearfield", "Club Sub-Monitor", "Audiophile Hi-End"
+        }, 0));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (
+        "translationModel", "Playback System", juce::StringArray {
+            "Vinyl Player", "Car Cabin (SUV)", "Club PA (Line Array)", "Earbuds / In-Ear",
+            "Smartphone Speaker", "Boombox / BT Speaker", "Vintage Radio (AM)", "Megaphone (Bullhorn)"
+        }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "room", "Modern Room", juce::StringArray { "Metro / Glass", "Modern Dry Booth" }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
@@ -431,6 +439,7 @@ void ShangriLabModernProcessor::prepareToPlay (double sampleRate, int samplesPer
 
     monitorVoicing.prepare (sampleRate);
     cabVoicing.prepare (sampleRate);
+    translationVoicing.prepare (sampleRate);
 
     microMotionFX.prepare (sampleRate);
     consoleChain.prepare (sampleRate, samplesPerBlock);
@@ -467,6 +476,7 @@ void ShangriLabModernProcessor::releaseResources()
     microMotionFX.reset();
     monitorVoicing.reset();
     cabVoicing.reset();
+    translationVoicing.reset();
     silentSamplesCount = 0;
     isSleeping = false;
 }
@@ -484,9 +494,11 @@ void ShangriLabModernProcessor::updateFiltersAndChain (bool force)
 {
     const int srcIdx     = static_cast<int> (loadParam (pSource));
     const int monIdx     = static_cast<int> (loadParam (pMonitorType));
+    const int transIdx   = static_cast<int> (loadParam (pTranslationModel));
     const int preampCirc = static_cast<int> (loadParam (pPreampCircuit));
     const float drvAmt   = getMorphed (M_GlueDrive);
     const bool mainSt    = loadParam (pMainStereo) >= 0.5f;
+    const bool phaseSafe = loadParam (pPhaseAlign) >= 0.5f;
 
     const float mic1X = getMorphed (M_Mic1X);
     const float mic1Y = getMorphed (M_Mic1Y);
@@ -500,21 +512,27 @@ void ShangriLabModernProcessor::updateFiltersAndChain (bool force)
     }
 
     const bool fullVoicingChanged = force || srcIdx != lastSrcIdx || monIdx != lastMonIdx
-                                 || mainSt != lastMainStereo || std::abs (drvAmt - lastDrvAmt) > 0.002f;
+                                 || transIdx != lastTransModel || mainSt != lastMainStereo
+                                 || phaseSafe != lastPhaseSafeVoicing
+                                 || std::abs (drvAmt - lastDrvAmt) > 0.002f;
     if (fullVoicingChanged)
     {
-        monitorVoicing.configure (srcIdx == 3, monIdx, drvAmt, offAxisNorm);
-        cabVoicing.configure (srcIdx, monIdx, drvAmt, offAxisNorm, mainSt);
-        lastSrcIdx     = srcIdx;
-        lastMonIdx     = monIdx;
-        lastDrvAmt     = drvAmt;
-        lastOffAxis    = offAxisNorm;
-        lastMainStereo = mainSt;
+        monitorVoicing.configure     (srcIdx == 3, monIdx, drvAmt, offAxisNorm, phaseSafe);
+        cabVoicing.configure         (srcIdx, monIdx, drvAmt, offAxisNorm, mainSt);
+        translationVoicing.configure (srcIdx == 9, transIdx, drvAmt, offAxisNorm, mainSt, phaseSafe);
+        lastSrcIdx           = srcIdx;
+        lastMonIdx           = monIdx;
+        lastTransModel       = transIdx;
+        lastDrvAmt           = drvAmt;
+        lastOffAxis          = offAxisNorm;
+        lastMainStereo       = mainSt;
+        lastPhaseSafeVoicing = phaseSafe;
     }
     else if (std::abs (offAxisNorm - lastOffAxis) > 0.015f)
     {
         monitorVoicing.updateOffAxisOnly (offAxisNorm);
         cabVoicing.updateOffAxisOnly (offAxisNorm);
+        translationVoicing.updateOffAxisOnly (offAxisNorm);
         lastOffAxis = offAxisNorm;
     }
 
@@ -590,6 +608,7 @@ void ShangriLabModernProcessor::processSourceVoicingStage (juce::AudioBuffer<flo
     if (! roomOn) return;
     monitorVoicing.processBuffer (buffer);
     cabVoicing.processBuffer (buffer);
+    translationVoicing.processBuffer (buffer);
 }
 
 void ShangriLabModernProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn,
@@ -610,6 +629,8 @@ void ShangriLabModernProcessor::processRoomStage (juce::AudioBuffer<float>& buff
     ModernRoomConfig cfg;
     cfg.modeIdx           = modeIdx;
     cfg.sourceIdx         = static_cast<int> (loadParam (pSource));
+    cfg.monitorModel      = static_cast<int> (loadParam (pMonitorType));
+    cfg.translationModel  = static_cast<int> (loadParam (pTranslationModel));
     cfg.roomIdx           = static_cast<int> (loadParam (pRoom));
     cfg.wallsLive         = static_cast<int> (loadParam (pWalls));
     cfg.phaseSafe         = loadParam (pPhaseAlign) >= 0.5f;
