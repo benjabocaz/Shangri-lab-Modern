@@ -124,6 +124,7 @@ private:
 
     MonitorVoicingStage monitorVoicing;
     CabinetVoicingStage cabVoicing;
+    TranslationVoicingStage translationVoicing;
 
     MicroMotionFX microMotionFX;
     ModernConsoleChain consoleChain;
@@ -183,6 +184,7 @@ private:
 
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pMonitorType = nullptr;
+    std::atomic<float>* pTranslationModel = nullptr;
     std::atomic<float>* pRoom = nullptr;
     std::atomic<float>* pWalls = nullptr;
     std::atomic<float>* pPreampCircuit = nullptr;
@@ -235,10 +237,11 @@ private:
     std::atomic<float>* pInputGain = nullptr;
     std::atomic<float>* pOutputGain = nullptr;
 
-    int lastSrcIdx = -1, lastMonIdx = -1, lastPreampCircuit = -1;
+    int lastSrcIdx = -1, lastMonIdx = -1, lastTransModel = -1, lastPreampCircuit = -1;
     float lastDrvAmt = -1.0f;
     float lastOffAxis = -1.0f;
     bool lastMainStereo = false;
+    bool lastPhaseSafeVoicing = true;
     int lastEqType = -1, lastLowF = -1, lastMidF = -1, lastHighF = -1;
     float lastHpf = -1.0f, lastLow = -99.0f, lastMid = -99.0f, lastHigh = -99.0f, lastAir = -1.0f, lastWeight = -1.0f;
 
