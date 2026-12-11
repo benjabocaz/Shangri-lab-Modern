@@ -1,6 +1,36 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+namespace
+{
+    static constexpr std::array<const char*, ShangriLabModernProcessor::kNumMorphParams> kMorphParamIds {
+        "motionRate", "motionDepth",
+        "pairSpread", "roomAttack", "roomAirTail", "glueDrive",
+        "mic1X", "mic1Y", "mic1Gain",
+        "mic2X", "mic2Y", "mic2Gain",
+        "mic3X", "mic3Y", "mic3Gain",
+        "mic4X", "mic4Y", "mic4Gain",
+        "chamberMix", "chamberDecay", "chamberPreDelay", "chamberWidth",
+        "eqHpf", "eqLow", "eqMid", "eqHigh", "eqAir", "eqWeight",
+        "eqMic2Hpf", "eqMic2Low", "eqMic2Mid", "eqMic2High",
+        "eqMic3Hpf", "eqMic3Low", "eqMic3Mid", "eqMic3High",
+        "eqMic4Hpf", "eqMic4Low", "eqMic4Mid", "eqMic4High",
+        "compThresh", "compMix", "parCompAmt", "pulseDepth"
+    };
+
+    juce::ValueTree makeCleanAbCopy (const juce::ValueTree& src)
+    {
+        auto copy = src.createCopy();
+        for (int i = copy.getNumChildren() - 1; i >= 0; --i)
+        {
+            const auto t = copy.getChild (i).getType().toString();
+            if (t == "MorphSlotA" || t == "MorphSlotB")
+                copy.removeChild (i, nullptr);
+        }
+        return copy;
+    }
+}
+
 ShangriLabModernProcessor::ShangriLabModernProcessor()
     : AudioProcessor (BusesProperties()
         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
@@ -12,6 +42,9 @@ ShangriLabModernProcessor::ShangriLabModernProcessor()
     pPhaseAlign      = apvts.getRawParameterValue ("phaseAlign");
     pPhaseInvert     = apvts.getRawParameterValue ("phaseInvert");
     pHqMode          = apvts.getRawParameterValue ("hqMode");
+
+    pMorphAmount     = apvts.getRawParameterValue ("morphAmount");
+    pMorphGlide      = apvts.getRawParameterValue ("morphGlide");
 
     pMotionOn        = apvts.getRawParameterValue ("motionOn");
     pMotionRouting   = apvts.getRawParameterValue ("motionRouting");
@@ -51,6 +84,11 @@ ShangriLabModernProcessor::ShangriLabModernProcessor()
     pChamberPreDelay = apvts.getRawParameterValue ("chamberPreDelay");
     pChamberWidth    = apvts.getRawParameterValue ("chamberWidth");
 
+    pPulseOn         = apvts.getRawParameterValue ("pulseOn");
+    pPulseStage      = apvts.getRawParameterValue ("pulseStage");
+    pPulsePattern    = apvts.getRawParameterValue ("pulsePattern");
+    pPulseDepth      = apvts.getRawParameterValue ("pulseDepth");
+
     pEqOn            = apvts.getRawParameterValue ("eqOn");
     pEqType          = apvts.getRawParameterValue ("eqType");
     pEqHpf           = apvts.getRawParameterValue ("eqHpf");
@@ -61,6 +99,7 @@ ShangriLabModernProcessor::ShangriLabModernProcessor()
     pEqHighFreq      = apvts.getRawParameterValue ("eqHighFreq");
     pEqHigh          = apvts.getRawParameterValue ("eqHigh");
     pEqAir           = apvts.getRawParameterValue ("eqAir");
+    pEqWeight        = apvts.getRawParameterValue ("eqWeight");
 
     for (size_t m = 0; m < 3; ++m)
     {
@@ -89,6 +128,16 @@ ShangriLabModernProcessor::ShangriLabModernProcessor()
 
     pInputGain       = apvts.getRawParameterValue ("inputGain");
     pOutputGain      = apvts.getRawParameterValue ("outputGain");
+
+    for (size_t i = 0; i < kNumMorphParams; ++i)
+    {
+        morphParamPtrs[i] = apvts.getRawParameterValue (kMorphParamIds[i]);
+        const float val = loadParam (morphParamPtrs[i]);
+        morphSnapA[i].store (val, std::memory_order_relaxed);
+        morphSnapB[i].store (val, std::memory_order_relaxed);
+        effectiveMorphVals[i] = val;
+    }
+    morphSnapshotsReady.store (true, std::memory_order_release);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::createParameterLayout()
@@ -109,6 +158,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseInvert", "Polarity Invert", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("hqMode", "Mixing 2x HQ (OFF = Tracking 0ms)", true));
 
+    // MORPH Macro (VERSE A <-> CHORUS B — 100% automatizable y asignable a MIDI!)
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("morphAmount", "Morph (A/Verse <-> B/Chorus)", 0.0f, 1.0f, 0.0f));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (
+        "morphGlide", "Morph Glide Time", juce::StringArray { "INST", "0.3s", "1 BAR", "2 BAR" }, 2));
+
     p.push_back (std::make_unique<juce::AudioParameterBool> ("motionOn", "Micro-Motion ON", false));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "motionRouting", "Motion Routing", juce::StringArray {
@@ -127,7 +181,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterBool> ("roomDeMud", "Stage De-Mud", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("mainStereo", "Close Stereo", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("mic2DimMode", "Mic 2 Dimension Mode (OFF = Room Pair)", false));
-    p.push_back (std::make_unique<juce::AudioParameterBool> ("farShiftMode", "Mics 3+4 MicroShift Mode (OFF = Far Room)", true));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (
+        "farShiftMode", "Mics 3+4 Mode", juce::StringArray {
+            "Far Room Mics", "MicroShift v3", "Formant Double", "Formant Invert"
+        }, 1));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("pairSpread", "FX / Pair Wide", 0.0f, 1.5f, 1.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAttack", "Stage Attack (Mics 2-4)", 0.0f, 1.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAirTail", "Room Air / Tail", 0.0f, 1.0f, 0.42f));
@@ -145,9 +202,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "walls", "Acoustics", juce::StringArray { "Tight / Controlled", "Bright / Open" }, 1));
 
+    // 7 Preamps (4 Modernos + 3 Clasicos de Shangri-La Studios!)
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "preampCircuit", "EP-1 Glue & Preamp", juce::StringArray {
-            "EP-1 Glue + Low Rec", "EP-1 Pure (0ms)", "Modern Solid-State", "Hi-Fi Tube"
+        "preampCircuit", "Preamp & Glue", juce::StringArray {
+            "EP-1 Glue + Low Rec", "EP-1 Pure (0ms)", "Modern Clean (SS)", "Hi-Fi Tube",
+            "Neve Class-A", "Pultec 12AX7", "API 2520"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("glueDrive", "Glue / Drive", 0.0f, 1.0f, 0.25f));
 
@@ -178,12 +237,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberPreDelay", "Time / Pre (ms)", 0.0f, 600.0f, 350.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberWidth", "Width", 0.0f, 1.5f, 1.0f));
 
-    // Modern Surgical EQ (5 frecuencias autenticas por banda)
-    p.push_back (std::make_unique<juce::AudioParameterBool> ("eqOn", "EQ Power", true));
+    // GROOVE / PULSE ENGINE (clavado al compas via ppqPosition)
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("pulseOn", "Groove / Pulse ON", false));
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("pulseStage", "Groove / Pulse +Stage Mics 2-4", false));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "eqType", "EQ Model", juce::StringArray {
-            "Modern Surgical (Pro)", "Modern Mastering", "Pop Air EQ", "SSL Clean"
+        "pulsePattern", "Groove Pattern", juce::StringArray {
+            "Pump 1/4 (Sidechain)", "Pulse 1/8 (Modern)", "Gate 1/16 (Chop)", "Reverse Swell 1/2"
         }, 0));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("pulseDepth", "Groove Depth", 0.0f, 1.0f, 0.60f));
+
+    // 7 EQs (3 Modernos + 4 Clasicos de Shangri-La Studios — 5 frecuencias por banda!)
+    const juce::StringArray eqModelNames {
+        "Modern Surgical (Pro)", "Modern Mastering", "Pop Air EQ",
+        "Neve 1073", "Pultec EQP-1A", "API 550A", "SSL 4000E"
+    };
+
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("eqOn", "EQ Power", true));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> ("eqType", "EQ Model", eqModelNames, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqHpf", "HPF (Hz)", 20.0f, 300.0f, 20.0f));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "eqLowFreq", "Low Freq", juce::StringArray { "Pos 1 (Sub)", "Pos 2 (Low)", "Pos 3 (Warm)", "Pos 4 (Upper)", "Pos 5 (Body)" }, 2));
@@ -194,18 +264,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "eqHighFreq", "High Freq", juce::StringArray { "Pos 1 (Presence)", "Pos 2 (Sheen)", "Pos 3 (Classic)", "Pos 4 (Air)", "Pos 5 (Ultra)" }, 2));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqHigh", "High (dB)", -12.0f, 12.0f, 0.0f));
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqAir", "Fresh Air", 0.0f, 1.0f, 0.0f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqAir", "Fresh Air (2x)", 0.0f, 1.0f, 0.0f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqWeight", "Modern Weight (Sub Harm)", 0.0f, 1.0f, 0.0f));
 
-    // EQ independiente por microfono (Mic 2: Room/Dim, Mic 3: Shf/Far L, Mic 4: Shf/Far R — OFF = 0.0% CPU!)
+    // EQ independiente por microfono (Mic 2, Mic 3, Mic 4 — 7 modelos, OFF = 0.0% CPU!)
     for (int m = 2; m <= 4; ++m)
     {
         const juce::String pfx = "eqMic" + juce::String (m);
         const juce::String lbl = "Mic " + juce::String (m) + " EQ ";
         p.push_back (std::make_unique<juce::AudioParameterBool> (pfx + "On", lbl + "Power", false));
-        p.push_back (std::make_unique<juce::AudioParameterChoice> (
-            pfx + "Type", lbl + "Model", juce::StringArray {
-                "Modern Surgical (Pro)", "Modern Mastering", "Pop Air EQ", "SSL Clean"
-            }, 0));
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (pfx + "Type", lbl + "Model", eqModelNames, 0));
         p.push_back (std::make_unique<juce::AudioParameterFloat> (pfx + "Hpf", lbl + "HPF (Hz)", 20.0f, 300.0f, 20.0f));
         p.push_back (std::make_unique<juce::AudioParameterChoice> (
             pfx + "LowFreq", lbl + "Low Freq", juce::StringArray { "Pos 1 (Sub)", "Pos 2 (Low)", "Pos 3 (Warm)", "Pos 4 (Upper)", "Pos 5 (Body)" }, 2));
@@ -237,6 +305,117 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("outputGain", "Output (dB)", -18.0f, 12.0f, 0.0f));
 
     return { p.begin(), p.end() };
+}
+
+void ShangriLabModernProcessor::captureLiveToMorphSlot (int slotIdx) noexcept
+{
+    auto& dst = (slotIdx == 1) ? morphSnapB : morphSnapA;
+    for (size_t i = 0; i < kNumMorphParams; ++i)
+        dst[i].store (loadParam (morphParamPtrs[i]), std::memory_order_relaxed);
+}
+
+void ShangriLabModernProcessor::captureValueTreeToMorphSlot (const juce::ValueTree& vt, int slotIdx) noexcept
+{
+    if (! vt.isValid()) return;
+    auto& dst = (slotIdx == 1) ? morphSnapB : morphSnapA;
+    for (size_t i = 0; i < kNumMorphParams; ++i)
+    {
+        const juce::String targetId (kMorphParamIds[i]);
+        bool found = false;
+        for (int c = 0; c < vt.getNumChildren(); ++c)
+        {
+            const auto child = vt.getChild (c);
+            if (child.hasType ("PARAM") && child.getProperty ("id").toString() == targetId)
+            {
+                dst[i].store (static_cast<float> (child.getProperty ("value")), std::memory_order_relaxed);
+                found = true;
+                break;
+            }
+        }
+        if (! found)
+            dst[i].store (loadParam (morphParamPtrs[i]), std::memory_order_relaxed);
+    }
+}
+
+void ShangriLabModernProcessor::syncActiveMorphSnapshotFromLive()
+{
+    captureLiveToMorphSlot (activeAbSlot);
+    if (! abInitialized)
+    {
+        abSlots[0] = makeCleanAbCopy (apvts.copyState());
+        abSlots[1] = makeCleanAbCopy (apvts.copyState());
+        captureLiveToMorphSlot (1 - activeAbSlot);
+        abInitialized = true;
+    }
+    else
+    {
+        abSlots[static_cast<size_t> (activeAbSlot)] = makeCleanAbCopy (apvts.copyState());
+    }
+}
+
+void ShangriLabModernProcessor::updateMorphInterpolation (int numSamples, double hostBpm) noexcept
+{
+    const float targetMorph = std::clamp (loadParam (pMorphAmount), 0.0f, 1.0f);
+    const int glideMode     = std::clamp (static_cast<int> (loadParam (pMorphGlide)), 0, 3);
+    const double safeBpm    = std::clamp (hostBpm, 55.0, 220.0);
+
+    if (glideMode == 0)
+    {
+        curMorphPos = targetMorph;
+    }
+    else
+    {
+        const double glideSec = (glideMode == 1) ? 0.30
+                              : ((glideMode == 2) ? (240.0 / safeBpm) : (480.0 / safeBpm));
+        const float maxStep = static_cast<float> (static_cast<double> (numSamples) / std::max (1.0, glideSec * currentSampleRate));
+        const float diff = targetMorph - curMorphPos;
+        if (std::abs (diff) <= maxStep)
+            curMorphPos = targetMorph;
+        else
+            curMorphPos += (diff > 0.0f ? maxStep : -maxStep);
+    }
+
+    liveMorphPosAtomic.store (curMorphPos, std::memory_order_relaxed);
+
+    const int curSlot = activeAbSlotAtomic.load (std::memory_order_relaxed);
+    const bool ready  = morphSnapshotsReady.load (std::memory_order_acquire);
+
+    if (! ready)
+    {
+        for (size_t i = 0; i < kNumMorphParams; ++i)
+            effectiveMorphVals[i] = loadParam (morphParamPtrs[i]);
+        return;
+    }
+
+    if (curMorphPos <= 0.0005f && curSlot == 0)
+    {
+        for (size_t i = 0; i < kNumMorphParams; ++i)
+        {
+            const float v = loadParam (morphParamPtrs[i]);
+            effectiveMorphVals[i] = v;
+            morphSnapA[i].store (v, std::memory_order_relaxed);
+        }
+    }
+    else if (curMorphPos >= 0.9995f && curSlot == 1)
+    {
+        for (size_t i = 0; i < kNumMorphParams; ++i)
+        {
+            const float v = loadParam (morphParamPtrs[i]);
+            effectiveMorphVals[i] = v;
+            morphSnapB[i].store (v, std::memory_order_relaxed);
+        }
+    }
+    else
+    {
+        const float t = curMorphPos;
+        const float omt = 1.0f - t;
+        for (size_t i = 0; i < kNumMorphParams; ++i)
+        {
+            const float a = morphSnapA[i].load (std::memory_order_relaxed);
+            const float b = morphSnapB[i].load (std::memory_order_relaxed);
+            effectiveMorphVals[i] = a * omt + b * t;
+        }
+    }
 }
 
 void ShangriLabModernProcessor::loadCustomIR (const juce::File& file)
@@ -271,6 +450,10 @@ void ShangriLabModernProcessor::prepareToPlay (double sampleRate, int samplesPer
     lastHqMode = hqMode;
     setLatencySamples (hqMode ? consoleChain.getOversampledLatencySamples() : 0);
 
+    curMorphPos = std::clamp (loadParam (pMorphAmount), 0.0f, 1.0f);
+    liveMorphPosAtomic.store (curMorphPos, std::memory_order_relaxed);
+    updateMorphInterpolation (samplesPerBlock, 120.0);
+
     silentSamplesCount = 0;
     isSleeping = false;
 
@@ -299,14 +482,14 @@ bool ShangriLabModernProcessor::isBusesLayoutSupported (const BusesLayout& layou
 
 void ShangriLabModernProcessor::updateFiltersAndChain (bool force)
 {
-    const int srcIdx      = static_cast<int> (loadParam (pSource));
-    const int monIdx      = static_cast<int> (loadParam (pMonitorType));
-    const int preampCirc  = static_cast<int> (loadParam (pPreampCircuit));
-    const float drvAmt    = loadParam (pGlueDrive);
-    const bool mainSt     = loadParam (pMainStereo) >= 0.5f;
+    const int srcIdx     = static_cast<int> (loadParam (pSource));
+    const int monIdx     = static_cast<int> (loadParam (pMonitorType));
+    const int preampCirc = static_cast<int> (loadParam (pPreampCircuit));
+    const float drvAmt   = getMorphed (M_GlueDrive);
+    const bool mainSt    = loadParam (pMainStereo) >= 0.5f;
 
-    const float mic1X = loadParam (pMicX[0]);
-    const float mic1Y = loadParam (pMicY[0]);
+    const float mic1X = getMorphed (M_Mic1X);
+    const float mic1Y = getMorphed (M_Mic1Y);
     const float offAxisAngle = std::atan2 (std::abs (mic1X), 0.25f + mic1Y);
     const float offAxisNorm  = std::clamp (offAxisAngle / (juce::MathConstants<float>::pi * 0.42f), 0.0f, 1.0f);
 
@@ -336,38 +519,45 @@ void ShangriLabModernProcessor::updateFiltersAndChain (bool force)
     }
 
     const int eqType      = static_cast<int> (loadParam (pEqType));
-    const float hpf       = loadParam (pEqHpf);
+    const float hpf       = getMorphed (M_EqHpf);
     const int lowFreqIdx  = static_cast<int> (loadParam (pEqLowFreq));
-    const float low       = loadParam (pEqLow);
+    const float low       = getMorphed (M_EqLow);
     const int midFreqIdx  = static_cast<int> (loadParam (pEqMidFreq));
-    const float mid       = loadParam (pEqMid);
+    const float mid       = getMorphed (M_EqMid);
     const int highFreqIdx = static_cast<int> (loadParam (pEqHighFreq));
-    const float high      = loadParam (pEqHigh);
-    const float air       = loadParam (pEqAir);
+    const float high      = getMorphed (M_EqHigh);
+    const float air       = getMorphed (M_EqAir);
+    const float weight    = getMorphed (M_EqWeight);
 
     if (force || eqType != lastEqType
         || lowFreqIdx != lastLowF || midFreqIdx != lastMidF || highFreqIdx != lastHighF
         || std::abs (hpf - lastHpf) > 0.05f || std::abs (low - lastLow) > 0.01f
         || std::abs (mid - lastMid) > 0.01f || std::abs (high - lastHigh) > 0.01f
-        || std::abs (air - lastAir) > 0.005f)
+        || std::abs (air - lastAir) > 0.005f || std::abs (weight - lastWeight) > 0.005f)
     {
-        consoleChain.updateEq (eqType, hpf, lowFreqIdx, low, midFreqIdx, mid, highFreqIdx, high, air);
+        consoleChain.updateEq (eqType, hpf, lowFreqIdx, low, midFreqIdx, mid, highFreqIdx, high, air, weight);
         lastEqType = eqType;
         lastLowF = lowFreqIdx; lastMidF = midFreqIdx; lastHighF = highFreqIdx;
-        lastHpf = hpf; lastLow = low; lastMid = mid; lastHigh = high; lastAir = air;
+        lastHpf = hpf; lastLow = low; lastMid = mid; lastHigh = high;
+        lastAir = air; lastWeight = weight;
     }
+
+    static constexpr std::array<MorphParamId, 3> micHpfIds  { M_Mic2Hpf,  M_Mic3Hpf,  M_Mic4Hpf  };
+    static constexpr std::array<MorphParamId, 3> micLowIds  { M_Mic2Low,  M_Mic3Low,  M_Mic4Low  };
+    static constexpr std::array<MorphParamId, 3> micMidIds  { M_Mic2Mid,  M_Mic3Mid,  M_Mic4Mid  };
+    static constexpr std::array<MorphParamId, 3> micHighIds { M_Mic2High, M_Mic3High, M_Mic4High };
 
     for (size_t m = 0; m < 3; ++m)
     {
         const bool  mOn    = loadParam (pMicEqOn[m]) >= 0.5f;
         const int   mType  = static_cast<int> (loadParam (pMicEqType[m]));
-        const float mHpf   = loadParam (pMicEqHpf[m]);
+        const float mHpf   = getMorphed (micHpfIds[m]);
         const int   mLowF  = static_cast<int> (loadParam (pMicEqLowFreq[m]));
-        const float mLow   = loadParam (pMicEqLow[m]);
+        const float mLow   = getMorphed (micLowIds[m]);
         const int   mMidF  = static_cast<int> (loadParam (pMicEqMidFreq[m]));
-        const float mMid   = loadParam (pMicEqMid[m]);
+        const float mMid   = getMorphed (micMidIds[m]);
         const int   mHighF = static_cast<int> (loadParam (pMicEqHighFreq[m]));
-        const float mHigh  = loadParam (pMicEqHigh[m]);
+        const float mHigh  = getMorphed (micHighIds[m]);
         auto& c = lastMicEq[m];
 
         if (force || mOn != c.on
@@ -382,7 +572,7 @@ void ShangriLabModernProcessor::updateFiltersAndChain (bool force)
     }
 
     const int compType  = static_cast<int> (loadParam (pCompType));
-    const float thresh  = loadParam (pCompThresh);
+    const float thresh  = getMorphed (M_CompThresh);
     const bool scLink   = loadParam (pCompScLink) >= 0.5f;
     const bool scFilter = loadParam (pCompScFilter) >= 0.5f;
 
@@ -402,7 +592,9 @@ void ShangriLabModernProcessor::processSourceVoicingStage (juce::AudioBuffer<flo
     cabVoicing.processBuffer (buffer);
 }
 
-void ShangriLabModernProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn, juce::AudioBuffer<float>* mainTapOut)
+void ShangriLabModernProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn,
+                                                  double hostBpm, double ppqPosition, bool isPlaying,
+                                                  juce::AudioBuffer<float>* mainTapOut)
 {
     if (! roomOn)
     {
@@ -425,18 +617,25 @@ void ShangriLabModernProcessor::processRoomStage (juce::AudioBuffer<float>& buff
     cfg.mainStereo        = loadParam (pMainStereo) >= 0.5f;
     cfg.deMudOn           = loadParam (pRoomDeMud) >= 0.5f;
     cfg.mic2DimMode       = loadParam (pMic2DimMode) >= 0.5f;
-    cfg.farShiftMode      = loadParam (pFarShiftMode) >= 0.5f;
+    cfg.farMode           = std::clamp (static_cast<int> (std::round (loadParam (pFarShiftMode))), 0, 3);
     cfg.soloMask          = soloMask.load (std::memory_order_relaxed);
-    cfg.pairSpread        = loadParam (pPairSpread);
-    cfg.roomAttack        = loadParam (pRoomAttack);
-    cfg.roomAirTail       = loadParam (pRoomAirTail);
+    cfg.pairSpread        = getMorphed (M_PairSpread);
+    cfg.roomAttack        = getMorphed (M_RoomAttack);
+    cfg.roomAirTail       = getMorphed (M_RoomAirTail);
     cfg.roomParallelPunch = parOn && (parRoute == 1);
     cfg.mainParallelPunch = parOn && (parRoute == 3);
-    cfg.roomParallelAmt   = loadParam (pParCompAmt);
+    cfg.roomParallelAmt   = getMorphed (M_ParCompAmt);
 
-    cfg.micX    = { loadParam (pMicX[0]), loadParam (pMicX[1]), loadParam (pMicX[2]), loadParam (pMicX[3]) };
-    cfg.micY    = { loadParam (pMicY[0]), loadParam (pMicY[1]), loadParam (pMicY[2]), loadParam (pMicY[3]) };
-    cfg.micGain = { loadParam (pMicGain[0]), loadParam (pMicGain[1]), loadParam (pMicGain[2]), loadParam (pMicGain[3]) };
+    cfg.pulseStageOn      = (loadParam (pPulseOn) >= 0.5f) && (loadParam (pPulseStage) >= 0.5f);
+    cfg.pulsePattern      = std::clamp (static_cast<int> (loadParam (pPulsePattern)), 0, 3);
+    cfg.pulseDepth        = getMorphed (M_PulseDepth);
+    cfg.hostBpm           = hostBpm;
+    cfg.ppqPosition       = ppqPosition;
+    cfg.isPlaying         = isPlaying;
+
+    cfg.micX    = { getMorphed (M_Mic1X),    getMorphed (M_Mic2X),    getMorphed (M_Mic3X),    getMorphed (M_Mic4X) };
+    cfg.micY    = { getMorphed (M_Mic1Y),    getMorphed (M_Mic2Y),    getMorphed (M_Mic3Y),    getMorphed (M_Mic4Y) };
+    cfg.micGain = { getMorphed (M_Mic1Gain), getMorphed (M_Mic2Gain), getMorphed (M_Mic3Gain), getMorphed (M_Mic4Gain) };
 
     acousticEngine.processModernRoom (buffer, cfg, mainTapOut);
 }
@@ -452,11 +651,11 @@ void ShangriLabModernProcessor::processConsoleStage (juce::AudioBuffer<float>& b
     s.routingOrder   = (order == 1 || order == 3 || order == 4) ? 1 : 0;
     s.eqOn           = loadParam (pEqOn) >= 0.5f;
     s.compOn         = loadParam (pCompOn) >= 0.5f;
-    s.compMix        = loadParam (pCompMix);
+    s.compMix        = getMorphed (M_CompMix);
     s.parallelOn     = parOn && (parRoute == 0);
-    s.parallelAmount = loadParam (pParCompAmt);
+    s.parallelAmount = getMorphed (M_ParCompAmt);
     s.preampCircuit  = static_cast<int> (loadParam (pPreampCircuit));
-    s.glueDrive      = loadParam (pGlueDrive);
+    s.glueDrive      = getMorphed (M_GlueDrive);
 
     consoleChain.processBlock (buffer, s);
 }
@@ -465,8 +664,8 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
 {
     const bool enabled = loadParam (pMotionOn) >= 0.5f;
     const int modeIdx  = static_cast<int> (loadParam (pMotionMode));
-    const float rateHz = loadParam (pMotionRate);
-    const float depth  = loadParam (pMotionDepth);
+    const float rateHz = getMorphed (M_MotionRate);
+    const float depth  = getMorphed (M_MotionDepth);
 
     if (! enabled || depth <= 0.001f)
     {
@@ -475,9 +674,10 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
     }
 
     const bool phaseSafe   = loadParam (pPhaseAlign) >= 0.5f;
+    const int farMode      = static_cast<int> (std::round (loadParam (pFarShiftMode)));
     const bool shiftActive = (loadParam (pRoomOn) >= 0.5f)
-                          && (loadParam (pFarShiftMode) >= 0.5f)
-                          && (loadParam (pMicGain[2]) > 0.01f || loadParam (pMicGain[3]) > 0.01f);
+                          && (farMode >= 1)
+                          && (getMorphed (M_Mic3Gain) > 0.01f || getMorphed (M_Mic4Gain) > 0.01f);
     const float fmScale    = (phaseSafe && shiftActive && ! wetSideOnly) ? 0.65f : 1.0f;
 
     if (! wetSideOnly)
@@ -515,24 +715,29 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
 
 void ShangriLabModernProcessor::processDelayChamberStage (const juce::AudioBuffer<float>& feedBuffer,
                                                           juce::AudioBuffer<float>& outputBuffer,
-                                                          double hostBpm,
+                                                          double hostBpm, double ppqPosition, bool isPlaying,
                                                           float extraPreDelayMs)
 {
     const bool enabled  = loadParam (pChamberOn) >= 0.5f;
     const bool syncOn   = loadParam (pDelaySync) >= 0.5f;
     const int chType    = static_cast<int> (loadParam (pChamberType));
-    const float chMix   = loadParam (pChamberMix);
-    const float chDec   = loadParam (pChamberDecay);
-    const float chPre   = loadParam (pChamberPreDelay);
-    const float chWid   = loadParam (pChamberWidth);
+    const float chMix   = getMorphed (M_ChMix);
+    const float chDec   = getMorphed (M_ChDecay);
+    const float chPre   = getMorphed (M_ChPre);
+    const float chWid   = getMorphed (M_ChWidth);
     const bool parOn    = loadParam (pParCompOn) >= 0.5f;
     const int parRoute  = static_cast<int> (loadParam (pParCompRoute));
-    const float parAmt  = loadParam (pParCompAmt);
+    const float parAmt  = getMorphed (M_ParCompAmt);
+
+    const bool pulseOn  = loadParam (pPulseOn) >= 0.5f;
+    const int pulsePat  = std::clamp (static_cast<int> (loadParam (pPulsePattern)), 0, 3);
+    const float pulseD  = getMorphed (M_PulseDepth);
 
     acousticEngine.processDelayAndChamber (feedBuffer, outputBuffer, chamberScratch,
                                            enabled, chType, chMix, chDec, chPre, chWid,
                                            syncOn, hostBpm, extraPreDelayMs,
-                                           parOn && (parRoute == 2), parAmt);
+                                           parOn && (parRoute == 2), parAmt,
+                                           pulseOn, pulsePat, pulseD, ppqPosition, isPlaying);
 }
 
 void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -550,6 +755,35 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         isSleeping = false;
         silentSamplesCount = 0;
     }
+
+    double hostBpm = 120.0;
+    double ppqPos  = 0.0;
+    bool isPlaying = false;
+    if (auto* ph = getPlayHead())
+    {
+        if (auto pos = ph->getPosition())
+        {
+            if (auto bpmOpt = pos->getBpm())
+                if (*bpmOpt > 20.0 && *bpmOpt < 300.0)
+                    hostBpm = *bpmOpt;
+            if (auto ppqOpt = pos->getPpqPosition())
+                ppqPos = std::max (0.0, *ppqOpt);
+            isPlaying = pos->getIsPlaying();
+        }
+    }
+
+    // Actualizar fase visual del visor GROOVE / PULSE (0..1 sobre 4 tiempos)
+    {
+        const double safeBpm = std::clamp (hostBpm, 55.0, 220.0);
+        if (isPlaying)
+            freePulsePhase = std::fmod (ppqPos, 4.0) * 0.25;
+        else
+            freePulsePhase = std::fmod (freePulsePhase + (safeBpm / (240.0 * currentSampleRate)) * static_cast<double> (numSamples), 1.0);
+        pulseBarPhaseAtomic.store (static_cast<float> (freePulsePhase), std::memory_order_relaxed);
+    }
+
+    // Actualizar MORPH continuo antes del chequeo de Auto-Sleep para que la barra responda siempre
+    updateMorphInterpolation (numSamples, hostBpm);
 
     // Smart Auto-Sleep detector (-100 dBFS = 1e-5)
     float maxInAbs = 0.0f;
@@ -586,17 +820,6 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     if (smoothedInGain.isSmoothing() || std::abs (targetInGain - 1.0f) > 1.0e-5f)
         smoothedInGain.applyGain (buffer, numSamples);
 
-    double hostBpm = 120.0;
-    if (auto* ph = getPlayHead())
-    {
-        if (auto pos = ph->getPosition())
-        {
-            if (auto bpmOpt = pos->getBpm())
-                if (*bpmOpt > 20.0 && *bpmOpt < 300.0)
-                    hostBpm = *bpmOpt;
-        }
-    }
-
     const bool forceRefresh = needsFilterRefresh.exchange (false, std::memory_order_acq_rel);
     updateFiltersAndChain (forceRefresh);
 
@@ -607,7 +830,7 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         const bool roomOn       = loadParam (pRoomOn) >= 0.5f;
         const int motionRoute   = static_cast<int> (loadParam (pMotionRouting));
         const bool chamberActive = (loadParam (pChamberOn) >= 0.5f)
-                                   && (loadParam (pChamberMix) > 0.001f);
+                                   && (getMorphed (M_ChMix) > 0.001f);
 
         if (chamberActive && (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples))
             dryTapBuffer.setSize (2, numSamples, false, false, true);
@@ -628,8 +851,8 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
                 dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
             }
 
-            processRoomStage (buffer, modeIdx, roomOn, useCloseMainTap ? &dryTapBuffer : nullptr);
-            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, 0.0f);
+            processRoomStage (buffer, modeIdx, roomOn, hostBpm, ppqPos, isPlaying, useCloseMainTap ? &dryTapBuffer : nullptr);
+            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, ppqPos, isPlaying, 0.0f);
 
             if (motionRoute == 1)
                 processMicroMotion (buffer, false);
@@ -643,7 +866,7 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
             if (motionRoute == 0)
                 processMicroMotion (buffer, false);
 
-            processRoomStage (buffer, modeIdx, roomOn, nullptr);
+            processRoomStage (buffer, modeIdx, roomOn, hostBpm, ppqPos, isPlaying, nullptr);
             processConsoleStage (buffer, hqMode);
 
             if (chamberActive)
@@ -652,7 +875,7 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
                 dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
             }
 
-            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, 0.0f);
+            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, ppqPos, isPlaying, 0.0f);
 
             if (motionRoute == 1)
                 processMicroMotion (buffer, false);
@@ -672,8 +895,8 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
                 dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
             }
 
-            processRoomStage (buffer, modeIdx, roomOn, useCloseMainTap ? &dryTapBuffer : nullptr);
-            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, 0.0f);
+            processRoomStage (buffer, modeIdx, roomOn, hostBpm, ppqPos, isPlaying, useCloseMainTap ? &dryTapBuffer : nullptr);
+            processDelayChamberStage (dryTapBuffer, buffer, hostBpm, ppqPos, isPlaying, 0.0f);
             processConsoleStage (buffer, hqMode);
 
             if (motionRoute == 1)
@@ -688,8 +911,9 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     if (smoothedOutGain.isSmoothing() || std::abs (targetOutGain - 1.0f) > 1.0e-5f)
         smoothedOutGain.applyGain (buffer, numSamples);
 
-    constexpr float softThresh  = 0.89125f;
-    constexpr float softCeiling = 0.96605f;
+    // Protector de salida transparente (-0.35 dBFS threshold -> -0.15 dBFS ceiling: cero coloracion en niveles normales!)
+    constexpr float softThresh  = 0.9605f;
+    constexpr float softCeiling = 0.9885f;
     constexpr float softHead    = softCeiling - softThresh;
     constexpr float invSoftHead = 1.0f / softHead;
 
@@ -780,7 +1004,18 @@ juce::AudioProcessorEditor* ShangriLabModernProcessor::createEditor()
 
 void ShangriLabModernProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    auto state = apvts.copyState();
+    auto state = makeCleanAbCopy (apvts.copyState());
+    if (abInitialized)
+    {
+        abSlots[static_cast<size_t> (activeAbSlot)] = makeCleanAbCopy (apvts.copyState());
+        juce::ValueTree wrapA ("MorphSlotA");
+        wrapA.addChild (makeCleanAbCopy (abSlots[0]), 0, nullptr);
+        juce::ValueTree wrapB ("MorphSlotB");
+        wrapB.addChild (makeCleanAbCopy (abSlots[1]), 0, nullptr);
+        state.addChild (wrapA, -1, nullptr);
+        state.addChild (wrapB, -1, nullptr);
+        state.setProperty ("activeAbSlot", activeAbSlot, nullptr);
+    }
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
     copyXmlToBinary (*xml, destData);
 }
@@ -790,7 +1025,48 @@ void ShangriLabModernProcessor::setStateInformation (const void* data, int sizeI
     std::unique_ptr<juce::XmlElement> xmlState (getXmlFromBinary (data, sizeInBytes));
     if (xmlState && xmlState->hasTagName (apvts.state.getType()))
     {
-        apvts.replaceState (juce::ValueTree::fromXml (*xmlState));
+        auto loadedTree = juce::ValueTree::fromXml (*xmlState);
+
+        juce::ValueTree savedSlotA, savedSlotB;
+        for (int i = loadedTree.getNumChildren() - 1; i >= 0; --i)
+        {
+            auto child = loadedTree.getChild (i);
+            if (child.hasType ("MorphSlotA") && child.getNumChildren() > 0)
+            {
+                savedSlotA = child.getChild (0).createCopy();
+                loadedTree.removeChild (i, nullptr);
+            }
+            else if (child.hasType ("MorphSlotB") && child.getNumChildren() > 0)
+            {
+                savedSlotB = child.getChild (0).createCopy();
+                loadedTree.removeChild (i, nullptr);
+            }
+        }
+
+        const int savedAb = std::clamp (static_cast<int> (loadedTree.getProperty ("activeAbSlot", 0)), 0, 1);
+        apvts.replaceState (loadedTree);
+
+        if (savedSlotA.isValid() && savedSlotB.isValid())
+        {
+            abSlots[0] = makeCleanAbCopy (savedSlotA);
+            abSlots[1] = makeCleanAbCopy (savedSlotB);
+            activeAbSlot = savedAb;
+            activeAbSlotAtomic.store (activeAbSlot, std::memory_order_relaxed);
+            captureValueTreeToMorphSlot (abSlots[0], 0);
+            captureValueTreeToMorphSlot (abSlots[1], 1);
+            abInitialized = true;
+        }
+        else
+        {
+            activeAbSlot = 0;
+            activeAbSlotAtomic.store (0, std::memory_order_relaxed);
+            abSlots[0] = makeCleanAbCopy (apvts.copyState());
+            abSlots[1] = makeCleanAbCopy (apvts.copyState());
+            captureLiveToMorphSlot (0);
+            captureLiveToMorphSlot (1);
+            abInitialized = true;
+        }
+        morphSnapshotsReady.store (true, std::memory_order_release);
 
         const juce::String irPath = apvts.state.getProperty ("customIRPath").toString();
         if (irPath.isNotEmpty())
@@ -801,9 +1077,10 @@ void ShangriLabModernProcessor::setStateInformation (const void* data, int sizeI
         }
 
         monoCheckAtomic.store (static_cast<bool> (apvts.state.getProperty ("monoCheck", false)), std::memory_order_relaxed);
-        abInitialized = false;
         undoManager.clearUndoHistory();
 
+        curMorphPos = std::clamp (loadParam (pMorphAmount), 0.0f, 1.0f);
+        liveMorphPosAtomic.store (curMorphPos, std::memory_order_relaxed);
         silentSamplesCount = 0;
         isSleeping = false;
         stateRevision.fetch_add (1, std::memory_order_relaxed);
@@ -815,6 +1092,7 @@ void ShangriLabModernProcessor::performUndo()
 {
     if (undoManager.undo())
     {
+        captureLiveToMorphSlot (activeAbSlot);
         silentSamplesCount = 0;
         isSleeping = false;
         stateRevision.fetch_add (1, std::memory_order_relaxed);
@@ -826,6 +1104,7 @@ void ShangriLabModernProcessor::performRedo()
 {
     if (undoManager.redo())
     {
+        captureLiveToMorphSlot (activeAbSlot);
         silentSamplesCount = 0;
         isSleeping = false;
         stateRevision.fetch_add (1, std::memory_order_relaxed);
@@ -838,28 +1117,53 @@ void ShangriLabModernProcessor::selectAbSlot (int slotIdx)
     const int target = (slotIdx == 1) ? 1 : 0;
     if (! abInitialized)
     {
-        abSlots[0] = apvts.copyState();
-        abSlots[1] = apvts.copyState();
+        abSlots[0] = makeCleanAbCopy (apvts.copyState());
+        abSlots[1] = makeCleanAbCopy (apvts.copyState());
+        captureLiveToMorphSlot (0);
+        captureLiveToMorphSlot (1);
         abInitialized = true;
     }
 
+    const float targetMorphVal = (target == 1) ? 1.0f : 0.0f;
+
     if (target == activeAbSlot)
+    {
+        if (auto* pm = apvts.getParameter ("morphAmount"))
+        {
+            pm->beginChangeGesture();
+            pm->setValueNotifyingHost (targetMorphVal);
+            pm->endChangeGesture();
+        }
         return;
+    }
 
     const auto curScale = apvts.state.getProperty ("uiScale", 1.0);
     const auto curMono  = apvts.state.getProperty ("monoCheck", false);
     const auto curLock  = apvts.state.getProperty ("ioLock", false);
+    const float curGlidePlain = loadParam (pMorphGlide);
 
-    abSlots[static_cast<size_t> (activeAbSlot)] = apvts.copyState();
+    // Guardar estado actual del slot saliente (y congelar su snapshot de morph!)
+    abSlots[static_cast<size_t> (activeAbSlot)] = makeCleanAbCopy (apvts.copyState());
+    captureLiveToMorphSlot (activeAbSlot);
+
     activeAbSlot = target;
+    activeAbSlotAtomic.store (activeAbSlot, std::memory_order_relaxed);
 
-    auto nextState = abSlots[static_cast<size_t> (activeAbSlot)].createCopy();
+    auto nextState = makeCleanAbCopy (abSlots[static_cast<size_t> (activeAbSlot)]);
     if (nextState.isValid())
     {
+        captureValueTreeToMorphSlot (nextState, activeAbSlot);
         nextState.setProperty ("uiScale",   curScale, nullptr);
         nextState.setProperty ("monoCheck", curMono,  nullptr);
         nextState.setProperty ("ioLock",    curLock,  nullptr);
         apvts.replaceState (nextState);
+
+        // Mantener el modo Glide y fijar morphAmount al slot destino (el audio hace Glide suave!)
+        if (auto* pg = apvts.getParameter ("morphGlide"))
+            pg->setValueNotifyingHost (pg->convertTo0to1 (curGlidePlain));
+        if (auto* pm = apvts.getParameter ("morphAmount"))
+            pm->setValueNotifyingHost (targetMorphVal);
+
         silentSamplesCount = 0;
         isSleeping = false;
         stateRevision.fetch_add (1, std::memory_order_relaxed);
@@ -871,12 +1175,18 @@ void ShangriLabModernProcessor::copyActiveAbToOther()
 {
     if (! abInitialized)
     {
-        abSlots[0] = apvts.copyState();
-        abSlots[1] = apvts.copyState();
+        abSlots[0] = makeCleanAbCopy (apvts.copyState());
+        abSlots[1] = makeCleanAbCopy (apvts.copyState());
+        captureLiveToMorphSlot (0);
+        captureLiveToMorphSlot (1);
         abInitialized = true;
+        return;
     }
     const int other = 1 - activeAbSlot;
-    abSlots[static_cast<size_t> (other)] = apvts.copyState();
+    abSlots[static_cast<size_t> (activeAbSlot)] = makeCleanAbCopy (apvts.copyState());
+    abSlots[static_cast<size_t> (other)]        = makeCleanAbCopy (apvts.copyState());
+    captureLiveToMorphSlot (activeAbSlot);
+    captureLiveToMorphSlot (other);
 }
 
 juce::File ShangriLabModernProcessor::getPresetsRootFolder()
@@ -893,14 +1203,14 @@ juce::File ShangriLabModernProcessor::getPresetsRootFolder()
 
 bool ShangriLabModernProcessor::savePresetToFile (const juce::File& file)
 {
-    auto state = apvts.copyState();
+    auto state = makeCleanAbCopy (apvts.copyState());
     state.removeProperty ("uiScale", nullptr);
     state.removeProperty ("monoCheck", nullptr);
     state.removeProperty ("ioLock", nullptr);
     state.removeProperty ("currentPreset", nullptr);
     state.removeProperty ("currentPresetPath", nullptr);
     state.setProperty ("pluginName", "Shangri-Lab Moderna", nullptr);
-    state.setProperty ("presetFormatVersion", 1, nullptr);
+    state.setProperty ("presetFormatVersion", 2, nullptr);
 
     if (auto xml = state.createXml())
     {
@@ -924,7 +1234,7 @@ bool ShangriLabModernProcessor::loadPresetFromFile (const juce::File& file, bool
     const auto  curLock  = apvts.state.getProperty ("ioLock", false);
     const auto  curSnap  = apvts.state.getProperty ("snapCenter", true);
 
-    auto nextState = juce::ValueTree::fromXml (*xml);
+    auto nextState = makeCleanAbCopy (juce::ValueTree::fromXml (*xml));
     nextState.setProperty ("uiScale",   curScale, nullptr);
     nextState.setProperty ("monoCheck", curMono,  nullptr);
     nextState.setProperty ("ioLock",    curLock,  nullptr);
@@ -942,6 +1252,8 @@ bool ShangriLabModernProcessor::loadPresetFromFile (const juce::File& file, bool
         if (auto* pOut = apvts.getParameter ("outputGain"))
             pOut->setValueNotifyingHost (pOut->convertTo0to1 (savedOut));
     }
+
+    syncActiveMorphSnapshotFromLive();
 
     const juce::String irPath = apvts.state.getProperty ("customIRPath").toString();
     if (irPath.isNotEmpty())
