@@ -12,6 +12,74 @@
 #include <atomic>
 
 //==============================================================================
+// Groove / Pulse Engine v2.4 (BPM-Locked via ppqPosition — 0 clics, 4 curvas!)
+// 0: Pump 1/4 (Sidechain) | 1: Pulse 1/8 | 2: Gate 1/16 | 3: Reverse Swell 1/2
+//==============================================================================
+namespace GroovePulseMath
+{
+    inline float computeGain (int patternIdx, float depth, double beatPos) noexcept
+    {
+        const float d = std::clamp (depth, 0.0f, 1.0f);
+        if (d <= 0.001f) return 1.0f;
+
+        const double safeBeat = beatPos >= 0.0 ? beatPos : 0.0;
+        float env = 1.0f;
+
+        if (patternIdx == 0) // Pump 1/4 (Sidechain)
+        {
+            const float u = static_cast<float> (safeBeat - std::floor (safeBeat));
+            if (u < 0.05f)
+            {
+                const float r = u * 20.0f;
+                const float fade = 0.5f + 0.5f * std::cos (r * juce::MathConstants<float>::pi);
+                env = 0.14f + 0.86f * fade;
+            }
+            else
+            {
+                const float t = (u - 0.05f) / 0.95f;
+                env = 0.14f + 0.86f * (1.0f - std::exp (-t * 4.4f)) / (1.0f - std::exp (-4.4f));
+            }
+        }
+        else if (patternIdx == 1) // Pulse 1/8 (Modern)
+        {
+            const double p8 = safeBeat * 2.0;
+            const float u = static_cast<float> (p8 - std::floor (p8));
+            env = 0.16f + 0.84f * (0.5f - 0.5f * std::cos (u * juce::MathConstants<float>::twoPi));
+        }
+        else if (patternIdx == 2) // Gate 1/16 (Chop — bordes coseno sin clics)
+        {
+            const double p16 = safeBeat * 4.0;
+            const float u = static_cast<float> (p16 - std::floor (p16));
+            if (u < 0.06f)
+                env = 0.10f + 0.90f * (0.5f - 0.5f * std::cos ((u / 0.06f) * juce::MathConstants<float>::pi));
+            else if (u < 0.50f)
+                env = 1.0f;
+            else if (u < 0.56f)
+                env = 0.10f + 0.90f * (0.5f + 0.5f * std::cos (((u - 0.50f) / 0.06f) * juce::MathConstants<float>::pi));
+            else
+                env = 0.10f;
+        }
+        else // 3: Reverse Swell 1/2
+        {
+            const double p2 = safeBeat * 0.5;
+            const float u = static_cast<float> (p2 - std::floor (p2));
+            if (u < 0.93f)
+            {
+                const float t = u / 0.93f;
+                env = 0.12f + 0.88f * (t * t);
+            }
+            else
+            {
+                const float r = (u - 0.93f) / 0.07f;
+                env = 0.12f + 0.88f * (0.5f + 0.5f * std::cos (r * juce::MathConstants<float>::pi));
+            }
+        }
+
+        return 1.0f - d * (1.0f - env);
+    }
+}
+
+//==============================================================================
 // Filtro All-Pass de 1er Orden (Decorrelacion de fase transparente)
 //==============================================================================
 class FirstOrderAllPass
@@ -462,11 +530,9 @@ public:
         const float modDepthSamps = juce::jmap (smDepthY, 0.0f, 1.0f, 0.00035f, 0.00135f) * fs;
         const float freeOffset    = phaseSafe ? 0.0f : (juce::jmap (smDepthY, 0.0f, 1.0f, 0.0012f, 0.0042f) * fs);
 
-        // Voicing BBD + companding analogico suave
-        float fL = bbdSheen.processSample (0, lpf.processSample (0, hpf.processSample (0, inL)));
-        float fR = bbdSheen.processSample (1, lpf.processSample (1, hpf.processSample (1, inR)));
-        fL = AnalogDspFast::fastTanh (fL * 1.10f) * 0.91f;
-        fR = AnalogDspFast::fastTanh (fR * 1.10f) * 0.91f;
+        // Voicing BBD limpio y sedoso (0 saturacion parasita!)
+        const float fL = bbdSheen.processSample (0, lpf.processSample (0, hpf.processSample (0, inL)));
+        const float fR = bbdSheen.processSample (1, lpf.processSample (1, hpf.processSample (1, inR)));
 
         float* bufL = storage.data();
         float* bufR = bufL + bufSize;
@@ -533,11 +599,11 @@ private:
 };
 
 //==============================================================================
-// FarDualMicroShift v2.3 (Nivel Soundtoys / Eventide H3000 / AMS DMX!)
-// - Ventana Hann igual-potencia (0.5 - 0.5*cos) -> 0 latido granular
-// - Largo de grano adaptativo segun Y (22 ms Tight/AMS -> 44 ms Lush/H3000)
-// - Interpolacion Hermite cubica de 4 puntos (agudos cristalinos sin opacar)
-// - De-Esser paralelo (6.8 kHz) + LPF sedoso (9.2 kHz) + micro-deriva organica
+// FarDualMicroShift v2.4 (MicroShift v3 + Formant Hyper-Double + Invert!)
+// - Ventana seno/coseno de igual potencia (w1^2 + w2^2 = 1.000 -> 0 latido RMS!)
+// - Retardo real pegado (6..18 ms en Phase Safe, 4..24 ms Free) + 0 saturacion
+// - Resonadores Formanticos TPT-SVF complementarios (0 ms, firme en MONO!)
+// - farMode: 1 = MicroShift | 2 = Formant (Brillo L / Profundo R) | 3 = Invert (Profundo L / Brillo R)
 //==============================================================================
 class FarDualMicroShift
 {
@@ -547,25 +613,32 @@ public:
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         const float fs = static_cast<float> (sr);
 
-        const size_t needed = std::max<size_t> (1024, static_cast<size_t> (sr * 0.110) + 32);
+        const size_t needed = std::max<size_t> (1024, static_cast<size_t> (sr * 0.095) + 32);
         bufSize = 1;
         while (bufSize < needed) bufSize <<= 1;
         mask = bufSize - 1;
 
         storage.assign (bufSize * 2, 0.0f);
 
-        inHpf.prepare (sr); inHpf.setHighPass (210.0f, 0.7071f);
-        inLpf.prepare (sr); inLpf.setLowPass  (9200.0f, 0.72f);
-        sibBp.prepare (sr); sibBp.setBandPass (6800.0f, 1.35f);
+        inHpf.prepare (sr); inHpf.setHighPass (190.0f, 0.7071f);
+        inLpf.prepare (sr); inLpf.setLowPass  (11500.0f, 0.7071f);
+        sibBp.prepare (sr); sibBp.setBandPass (6800.0f, 1.40f);
+
+        for (size_t i = 0; i < 3; ++i)
+        {
+            fmtUp[i].prepare (sr);
+            fmtDn[i].prepare (sr);
+        }
 
         smoothCoeff   = 1.0f - std::exp (-1.0f / (0.025f * fs));
-        sibAtkCoeff   = 1.0f - std::exp (-1.0f / (0.0018f * fs));
+        sibAtkCoeff   = 1.0f - std::exp (-1.0f / (0.0015f * fs));
         sibRelCoeff   = 1.0f - std::exp (-1.0f / (0.0320f * fs));
-        safetyOffset4 = 0.0022f * fs;
-        driftInc3     = juce::MathConstants<float>::twoPi * 0.17f / fs;
-        driftInc4     = juce::MathConstants<float>::twoPi * 0.23f / fs;
+        safetyOffset4 = 0.0036f * fs; // Asimetria natural 3.6 ms L vs R (estilo H3000/AMS)
+        driftInc3     = juce::MathConstants<float>::twoPi * 0.16f / fs;
+        driftInc4     = juce::MathConstants<float>::twoPi * 0.21f / fs;
 
         lastSourceIdx = -1;
+        lastFmtAmt    = -1.0f;
         reset();
     }
 
@@ -576,6 +649,11 @@ public:
         inHpf.reset();
         inLpf.reset();
         sibBp.reset();
+        for (size_t i = 0; i < 3; ++i)
+        {
+            fmtUp[i].reset();
+            fmtDn[i].reset();
+        }
         sibEnv.fill (0.0f);
         sibRef = 0.0f;
         grainPhase3 = 0.0f;
@@ -585,6 +663,7 @@ public:
         smX3 = 0.52f; smY3 = 0.45f;
         smX4 = 0.52f; smY4 = 0.45f;
         smInit = false;
+        lastFmtAmt = -1.0f;
     }
 
     void setSourceFocus (int sourceIdx) noexcept
@@ -593,20 +672,49 @@ public:
         if (s == lastSourceIdx) return;
         lastSourceIdx = s;
 
-        float cutHz = 210.0f;
+        float cutHz = 195.0f;
         switch (s)
         {
-            case 0: cutHz = 220.0f; break; // Vocals
-            case 1: cutHz = 180.0f; break; // Drums
-            case 2: cutHz = 170.0f; break; // Synth / Keys
-            case 3: cutHz = 180.0f; break; // Monitors
+            case 0: cutHz = 215.0f; break; // Vocals
+            case 1: cutHz = 175.0f; break; // Drums
+            case 2: cutHz = 165.0f; break; // Synth / Keys
+            case 3: cutHz = 170.0f; break; // Monitors
             case 4:
-            case 5: cutHz = 185.0f; break; // Guitar Cabs
+            case 5: cutHz = 180.0f; break; // Guitar Cabs
             case 6: cutHz = 320.0f; break; // Bass Amp (sub-safe)
-            case 7: cutHz = 175.0f; break; // Line / Direct
-            case 8: cutHz = 185.0f; break; // FRFR Cab
+            case 7: cutHz = 170.0f; break; // Line / Direct
+            case 8: cutHz = 180.0f; break; // FRFR Cab
         }
         inHpf.setHighPass (cutHz, 0.7071f);
+    }
+
+    void updateFormantFilters (bool formantActive, float avgAbsX) noexcept
+    {
+        if (! formantActive)
+        {
+            if (lastFmtAmt >= 0.0f)
+            {
+                for (size_t i = 0; i < 3; ++i) { fmtUp[i].setBypass(); fmtDn[i].setBypass(); }
+                lastFmtAmt = -1.0f;
+            }
+            return;
+        }
+
+        const float amt = juce::jmap (std::clamp (avgAbsX, 0.0f, 1.0f), 0.0f, 1.0f, 0.48f, 1.00f);
+        if (std::abs (amt - lastFmtAmt) < 0.015f)
+            return;
+
+        lastFmtAmt = amt;
+        // 3 bandas formanticas complementarias (F1=580Hz, F2=1650Hz, F3=3250Hz):
+        // En estereo: un lado suena mas brillante/juvenil (FMT+) y el otro mas profundo/calido (FMT-).
+        // En MONO: +dB y -dB se compensan limpiamente sin resonancia nasal!
+        fmtUp[0].setBell ( 580.0f, -1.7f * amt, 1.10f);
+        fmtUp[1].setBell (1650.0f,  1.9f * amt, 1.15f);
+        fmtUp[2].setBell (3250.0f,  2.6f * amt, 1.10f);
+
+        fmtDn[0].setBell ( 580.0f,  1.7f * amt, 1.10f);
+        fmtDn[1].setBell (1650.0f, -1.9f * amt, 1.15f);
+        fmtDn[2].setBell (3250.0f, -2.6f * amt, 1.10f);
     }
 
     inline void pushInput (float inL, float inR) noexcept
@@ -622,25 +730,22 @@ public:
 
         const float sbL = sibBp.processSample (0, fL);
         sibEnv[0] += ((std::abs (sbL) > sibEnv[0]) ? sibAtkCoeff : sibRelCoeff) * (std::abs (sbL) - sibEnv[0]);
-        fL -= sbL * std::clamp (std::max (0.0f, sibEnv[0] - sibTh) * invSr * 2.15f, 0.0f, 0.50f);
+        fL -= sbL * std::clamp (std::max (0.0f, sibEnv[0] - sibTh) * invSr * 2.25f, 0.0f, 0.55f);
 
         const float sbR = sibBp.processSample (1, fR);
         sibEnv[1] += ((std::abs (sbR) > sibEnv[1]) ? sibAtkCoeff : sibRelCoeff) * (std::abs (sbR) - sibEnv[1]);
-        fR -= sbR * std::clamp (std::max (0.0f, sibEnv[1] - sibTh) * invSr * 2.15f, 0.0f, 0.50f);
+        fR -= sbR * std::clamp (std::max (0.0f, sibEnv[1] - sibTh) * invSr * 2.25f, 0.0f, 0.55f);
 
-        // Calor sutil estilo convertidor vintage H3000/AMS
-        fL = AnalogDspFast::fastTanh (fL * 1.08f) * 0.93f;
-        fR = AnalogDspFast::fastTanh (fR * 1.08f) * 0.93f;
-
+        // Cero saturacion parasita -> copias 100% limpias, cristalinas y sedosas!
         float* ring3 = storage.data();
         float* ring4 = ring3 + bufSize;
-        ring3[writePos] = 0.76f * fL + 0.24f * fR;
-        ring4[writePos] = 0.24f * fL + 0.76f * fR;
+        ring3[writePos] = 0.80f * fL + 0.20f * fR;
+        ring4[writePos] = 0.20f * fL + 0.80f * fR;
     }
 
     inline void processStands (float mic3X, float mic3Y, bool active3, float& out3,
                                float mic4X, float mic4Y, bool active4, float& out4,
-                               bool phaseSafe) noexcept
+                               bool phaseSafe, int farMode) noexcept
     {
         const float fs = static_cast<float> (sr);
         const float tx3 = std::clamp (std::abs (mic3X), 0.0f, 1.0f);
@@ -659,42 +764,49 @@ public:
         smX4 += smoothCoeff * (tx4 - smX4);
         smY4 += smoothCoeff * (ty4 - smY4);
 
+        constexpr float pi    = juce::MathConstants<float>::pi;
         constexpr float twoPi = juce::MathConstants<float>::twoPi;
-        constexpr float halfPi = juce::MathConstants<float>::halfPi;
         driftPh3 += driftInc3; if (driftPh3 >= twoPi) driftPh3 -= twoPi;
         driftPh4 += driftInc4; if (driftPh4 >= twoPi) driftPh4 -= twoPi;
 
         const float* ring3 = storage.data();
         const float* ring4 = ring3 + bufSize;
 
-        // Ventana Hann igual-potencia (0.5 - 0.5*cos(2*pi*ph)) con suma exacta w1 + w2 = 1.0!
-        auto readGrainHann = [&] (const float* buf, float ph, float baseDelay, float winSamps) noexcept -> float
+        // Ventana seno/coseno de IGUAL POTENCIA: w1^2 + w2^2 == 1.0000 exacto (0 latido / 0 hueco!)
+        auto readGrainEqualPower = [&] (const float* buf, float ph, float baseDelay, float winSamps) noexcept -> float
         {
             const float ph2 = (ph >= 0.5f) ? (ph - 0.5f) : (ph + 0.5f);
-            float ang = ph * twoPi + halfPi;
-            if (ang >= twoPi) ang -= twoPi;
-            const float w1 = 0.5f - 0.5f * AnalogDspFast::fastSin (ang);
-            const float w2 = 1.0f - w1;
+            const float w1  = AnalogDspFast::fastSin (ph  * pi);
+            const float w2  = AnalogDspFast::fastSin (ph2 * pi);
             return readHermite (buf, baseDelay + ph  * winSamps) * w1
                  + readHermite (buf, baseDelay + ph2 * winSamps) * w2;
         };
 
-        const float minBaseMs = phaseSafe ? 0.0075f : 0.0045f;
-        const float maxBaseMs = phaseSafe ? 0.0195f : 0.0285f;
+        // Retardo base compensado (contando el promedio de grano ~10..14ms, el retardo percibido real es ~10..20ms!)
+        const float minBaseMs = phaseSafe ? 0.0022f : 0.0012f;
+        const float maxBaseMs = phaseSafe ? 0.0115f : 0.0185f;
+        const bool isFormant  = (farMode == 2 || farMode == 3);
+        const bool isInvert   = (farMode == 3);
+        const float pitchSign = isInvert ? -1.0f : 1.0f;
 
         if (active3)
         {
-            // Largo de grano adaptativo: corto (22 ms Tight/AMS) cerca -> largo (44 ms Lush/H3000) atras!
-            const float winSamps3 = juce::jmap (smY3, 0.0f, 1.0f, 0.022f, 0.044f) * fs;
-            const float drift3    = AnalogDspFast::fastSin (driftPh3) * 0.40f;
-            const float centsUp   = juce::jmap (smX3, 0.0f, 1.0f, 3.5f, 16.0f) + drift3;
-            const float ratioUp   = AnalogDspFast::fastExp2 (centsUp / 1200.0f);
-            grainPhase3 += (1.0f - ratioUp) / winSamps3;
+            const float winSamps3 = juce::jmap (smY3, 0.0f, 1.0f, 0.020f, 0.032f) * fs;
+            const float drift3    = AnalogDspFast::fastSin (driftPh3) * 0.28f;
+            const float cents3    = juce::jmap (smX3, 0.0f, 1.0f, 3.0f, 11.5f) + drift3;
+            const float ratio3    = AnalogDspFast::fastExp2 ((pitchSign * cents3) / 1200.0f);
+            grainPhase3 += (1.0f - ratio3) / winSamps3;
             if (grainPhase3 < 0.0f)  grainPhase3 += 1.0f;
             if (grainPhase3 >= 1.0f) grainPhase3 -= 1.0f;
 
             const float baseD3 = juce::jmap (smY3, 0.0f, 1.0f, minBaseMs, maxBaseMs) * fs;
-            out3 = readGrainHann (ring3, grainPhase3, baseD3, winSamps3);
+            float s3 = readGrainEqualPower (ring3, grainPhase3, baseD3, winSamps3);
+            if (isFormant)
+            {
+                auto& bank = isInvert ? fmtDn : fmtUp;
+                s3 = bank[2].processSample (0, bank[1].processSample (0, bank[0].processSample (0, s3)));
+            }
+            out3 = s3;
         }
         else
         {
@@ -703,16 +815,22 @@ public:
 
         if (active4)
         {
-            const float winSamps4 = juce::jmap (smY4, 0.0f, 1.0f, 0.022f, 0.044f) * fs;
-            const float drift4    = AnalogDspFast::fastSin (driftPh4) * 0.40f;
-            const float centsDn   = juce::jmap (smX4, 0.0f, 1.0f, 3.5f, 16.0f) + drift4;
-            const float ratioDn   = AnalogDspFast::fastExp2 (-centsDn / 1200.0f);
-            grainPhase4 += (1.0f - ratioDn) / winSamps4;
+            const float winSamps4 = juce::jmap (smY4, 0.0f, 1.0f, 0.020f, 0.032f) * fs;
+            const float drift4    = AnalogDspFast::fastSin (driftPh4) * 0.28f;
+            const float cents4    = juce::jmap (smX4, 0.0f, 1.0f, 3.0f, 11.5f) + drift4;
+            const float ratio4    = AnalogDspFast::fastExp2 ((-pitchSign * cents4) / 1200.0f);
+            grainPhase4 += (1.0f - ratio4) / winSamps4;
             if (grainPhase4 < 0.0f)  grainPhase4 += 1.0f;
             if (grainPhase4 >= 1.0f) grainPhase4 -= 1.0f;
 
             const float baseD4 = juce::jmap (smY4, 0.0f, 1.0f, minBaseMs, maxBaseMs) * fs + safetyOffset4;
-            out4 = readGrainHann (ring4, grainPhase4, baseD4, winSamps4);
+            float s4 = readGrainEqualPower (ring4, grainPhase4, baseD4, winSamps4);
+            if (isFormant)
+            {
+                auto& bank = isInvert ? fmtUp : fmtDn;
+                s4 = bank[2].processSample (1, bank[1].processSample (1, bank[0].processSample (1, s4)));
+            }
+            out4 = s4;
         }
         else
         {
@@ -743,16 +861,18 @@ private:
     size_t bufSize = 8192, mask = 8191, writePos = 0;
     std::vector<float> storage;
     StereoBiquad inHpf, inLpf, sibBp;
+    std::array<TptSvfStereo, 3> fmtUp, fmtDn;
     std::array<float, 2> sibEnv { 0.0f, 0.0f };
     float sibAtkCoeff = 0.012f, sibRelCoeff = 0.0007f, sibRef = 0.0f;
 
     float smoothCoeff = 0.001f;
-    float safetyOffset4 = 96.0f;
+    float safetyOffset4 = 160.0f;
     float grainPhase3 = 0.0f, grainPhase4 = 0.5f;
     float driftPh3 = 0.0f, driftPh4 = 1.9f, driftInc3 = 0.00002f, driftInc4 = 0.00003f;
     float smX3 = 0.52f, smY3 = 0.45f, smX4 = 0.52f, smY4 = 0.45f;
     bool smInit = false;
     int lastSourceIdx = -1;
+    float lastFmtAmt = -1.0f;
 };
 
 //==============================================================================
@@ -1174,8 +1294,9 @@ public:
         chamberPunchComp.configure (2, -20.0f, true, true);
 
         smoothCoeff  = 1.0f - std::exp (-1.0f / (0.030f * fs));
-        duckAtkCoeff = 1.0f - std::exp (-1.0f / (0.004f * fs));
-        duckRelCoeff = 1.0f - std::exp (-1.0f / (0.145f * fs));
+        duckAtkCoeff    = 1.0f - std::exp (-1.0f / (0.004f * fs));
+        duckRelCoeff    = 1.0f - std::exp (-1.0f / (0.145f * fs));
+        pulseSmoothCoeff = 1.0f - std::exp (-1.0f / (0.0018f * fs));
 
         convolverSpec.sampleRate = sr;
         convolverSpec.maximumBlockSize = static_cast<juce::uint32> (maxBlockSize);
@@ -1228,7 +1349,9 @@ public:
                        bool enabled, int modeIdx, float sendMix,
                        float decayParam, float timeOrPreMs, float stereoWidth,
                        bool delaySyncOn, double bpm = 120.0, float extraPreDelayMs = 0.0f,
-                       bool chamberParallelPunch = false, float parallelAmt = 0.35f)
+                       bool chamberParallelPunch = false, float parallelAmt = 0.35f,
+                       bool pulseOn = false, int pulsePattern = 0, float pulseDepth = 0.0f,
+                       double ppqPosition = 0.0, bool isPlaying = false)
     {
         if (! enabled || sendMix <= 0.001f || feedBuffer.getNumChannels() < 2 || outputBuffer.getNumChannels() < 2)
         {
@@ -1371,6 +1494,8 @@ public:
             if (chamberParallelPunch && parallelAmt > 0.001f)
                 chamberPunchComp.processParallelPunchBlock (sL, sR, numSamples, parallelAmt);
 
+            applyGroovePulse (sL, sR, numSamples, pulseOn, pulsePattern, pulseDepth, bpm, ppqPosition, isPlaying);
+
             for (int i = 0; i < numSamples; ++i)
             {
                 const float mid  = (sL[i] + sR[i]) * midScale;
@@ -1504,6 +1629,8 @@ public:
 
             if (chamberParallelPunch && parallelAmt > 0.001f)
                 chamberPunchComp.processParallelPunchBlock (sL, sR, numSamples, parallelAmt);
+
+            applyGroovePulse (sL, sR, numSamples, pulseOn, pulsePattern, pulseDepth, bpm, ppqPosition, isPlaying);
 
             float lDuck = duckEnv;
             const float lDAtk = duckAtkCoeff, lDRel = duckRelCoeff;
@@ -1651,6 +1778,8 @@ public:
         if (chamberParallelPunch && parallelAmt > 0.001f)
             chamberPunchComp.processParallelPunchBlock (sL, sR, numSamples, parallelAmt);
 
+        applyGroovePulse (sL, sR, numSamples, pulseOn, pulsePattern, pulseDepth, bpm, ppqPosition, isPlaying);
+
         float lDuck = duckEnv;
         const float lDAtk = duckAtkCoeff, lDRel = duckRelCoeff;
         const float midGain  = 0.5f * sendMix;
@@ -1673,6 +1802,45 @@ public:
     }
 
 private:
+    void applyGroovePulse (float* L, float* R, int numSamples,
+                           bool pulseOn, int patternIdx, float depth,
+                           double bpm, double ppqPos, bool isPlaying) noexcept
+    {
+        const double safeBpm = std::clamp (bpm, 55.0, 220.0);
+        const double beatsPerSample = safeBpm / (60.0 * sr);
+        double curBeat = isPlaying ? ppqPos : freeBeatPos;
+
+        if (! pulseOn || depth <= 0.001f)
+        {
+            freeBeatPos = std::fmod (curBeat + beatsPerSample * static_cast<double> (numSamples), 4.0);
+            if (std::abs (smPulseGain - 1.0f) < 1e-4f)
+            {
+                smPulseGain = 1.0f;
+                return;
+            }
+            for (int i = 0; i < numSamples; ++i)
+            {
+                smPulseGain += pulseSmoothCoeff * (1.0f - smPulseGain);
+                L[i] *= smPulseGain;
+                R[i] *= smPulseGain;
+            }
+            return;
+        }
+
+        const float lSm = pulseSmoothCoeff;
+        float g = smPulseGain;
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float tgt = GroovePulseMath::computeGain (patternIdx, depth, curBeat);
+            g += lSm * (tgt - g);
+            L[i] *= g;
+            R[i] *= g;
+            curBeat += beatsPerSample;
+        }
+        smPulseGain = g;
+        freeBeatPos = std::fmod (curBeat, 4.0);
+    }
+
     void resetScalarStates() noexcept
     {
         dlyWritePos = chErWritePos = 0;
@@ -1750,6 +1918,8 @@ private:
 
     float smoothCoeff = 0.001f;
     float duckAtkCoeff = 0.005f, duckRelCoeff = 0.0002f, duckEnv = 0.0f;
+    float pulseSmoothCoeff = 0.01f, smPulseGain = 1.0f;
+    double freeBeatPos = 0.0;
     float smPreDelaySamples = 0.0f, smDelayL = 0.0f, smDelayR = 0.0f;
     bool preDelayInit = false, dlySmInit = false, wasActive = false;
     int lastChamberIdx = -1, lastFdnIdx = -1;
@@ -1771,7 +1941,7 @@ struct ModernRoomConfig
     bool deMudOn = false;
 
     bool mic2DimMode  = false; // false: Room Pair | true: Dimension D v2 (sin sala)
-    bool farShiftMode = true;  // true: MicroShift v2 (sin sala) | false: Far Room Mics
+    int  farMode      = 1;     // 0: Far Room | 1: MicroShift v3 | 2: Formant Double | 3: Formant Invert
 
     std::uint8_t soloMask = 0;
 
@@ -1781,6 +1951,13 @@ struct ModernRoomConfig
     bool roomParallelPunch = false;
     bool mainParallelPunch = false;
     float roomParallelAmt = 0.35f;
+
+    bool   pulseStageOn = false;
+    int    pulsePattern = 0;
+    float  pulseDepth   = 0.0f;
+    double hostBpm      = 120.0;
+    double ppqPosition  = 0.0;
+    bool   isPlaying    = false;
 
     std::array<float, 4> micX    { 0.0f,  0.00f, -0.52f, 0.52f };
     std::array<float, 4> micY    { 0.16f, 0.46f,  0.45f, 0.45f };
@@ -1824,7 +2001,8 @@ public:
         atkFastRelCoeff = 1.0f - std::exp (-1.0f / (0.0220f * fs));
         atkSlowCoeff    = 1.0f - std::exp (-1.0f / (0.0320f * fs));
         atkSlowRelCoeff = 1.0f - std::exp (-1.0f / (0.1400f * fs));
-        atkDipSmCoeff   = 1.0f - std::exp (-1.0f / (0.0030f * fs));
+        atkDipSmCoeff         = 1.0f - std::exp (-1.0f / (0.0030f * fs));
+        stagePulseSmoothCoeff = 1.0f - std::exp (-1.0f / (0.0018f * fs));
 
         const size_t needed = std::max<size_t> (128, static_cast<size_t> (sr * 0.20) + 16);
         erBufSize = 1;
@@ -1885,7 +2063,7 @@ public:
         er2DampLpL = er2DampLpR = 0.0f;
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
-        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true;
+        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true; smStagePulseGain = 1.0f;
         smLowDb = smMidDb = smHighDb = 0.0f;
 
         lastProxDb = -99.0f;
@@ -1895,7 +2073,7 @@ public:
         lastRoomProfileAir = -1.0f;
         lastPhaseSrcIdx = -1;
         lastMic2DimMode = false;
-        lastFarShiftMode = true;
+        lastFarMode = 1;
         lastPhaseSafeState = true;
         lastDeMudState = false;
         lfoPhaseL = 0.0f;
@@ -1955,12 +2133,15 @@ public:
                                  bool enabled, int modeIdx, float sendMix,
                                  float decayParam, float timeOrPreMs, float stereoWidth,
                                  bool delaySyncOn, double bpm, float extraPreDelayMs,
-                                 bool chamberParallelPunch, float parallelAmt)
+                                 bool chamberParallelPunch, float parallelAmt,
+                                 bool pulseOn = false, int pulsePattern = 0, float pulseDepth = 0.0f,
+                                 double ppqPosition = 0.0, bool isPlaying = false)
     {
         delayAndChamber.processStage (feedBuffer, outputBuffer, scratchBuffer,
                                       enabled, modeIdx, sendMix, decayParam,
                                       timeOrPreMs, stereoWidth, delaySyncOn, bpm, extraPreDelayMs,
-                                      chamberParallelPunch, parallelAmt);
+                                      chamberParallelPunch, parallelAmt,
+                                      pulseOn, pulsePattern, pulseDepth, ppqPosition, isPlaying);
     }
 
     void processModernRoom (juce::AudioBuffer<float>& buffer,
@@ -1982,13 +2163,20 @@ public:
             midPhaseHpf.reset();
             lastMic2DimMode = cfg.mic2DimMode;
         }
-        if (cfg.farShiftMode != lastFarShiftMode)
+        const int curFarMode = std::clamp (cfg.farMode, 0, 3);
+        const bool isFarShift = (curFarMode >= 1);
+        if (curFarMode != lastFarMode)
         {
-            farMicroShift.reset();
-            farLDecor.reset(); farLDecor2.reset(); farRDecor.reset(); farRDecor2.reset();
-            airPhaseHpf.reset(); deccaPhaseHpf.reset();
-            lastFarShiftMode = cfg.farShiftMode;
+            if ((curFarMode == 0) != (lastFarMode == 0))
+            {
+                farMicroShift.reset();
+                farLDecor.reset(); farLDecor2.reset(); farRDecor.reset(); farRDecor2.reset();
+                airPhaseHpf.reset(); deccaPhaseHpf.reset();
+            }
+            lastFarMode = curFarMode;
         }
+        farMicroShift.updateFormantFilters (curFarMode >= 2,
+                                            0.5f * (std::abs (cfg.micX[2]) + std::abs (cfg.micX[3])));
         if (cfg.phaseSafe != lastPhaseSafeState)
         {
             pairDecorL.reset(); pairDecorL2.reset(); pairDecorR.reset(); pairDecorR2.reset();
@@ -2205,10 +2393,10 @@ public:
             targetWallGainR[s]  = latBase / (1.0f + distWallR * 0.25f);
 
             float pan = 0.0f;
-            if (cfg.farShiftMode && s == 2)
-                pan = std::clamp (cfg.micX[2] * 0.45f - 0.52f, -0.96f, 0.40f);
-            else if (cfg.farShiftMode && s == 3)
-                pan = std::clamp (cfg.micX[3] * 0.45f + 0.52f, -0.40f, 0.96f);
+            if (isFarShift && s == 2)
+                pan = std::clamp (cfg.micX[2] * 0.42f - 0.62f, -0.98f, 0.35f);
+            else if (isFarShift && s == 3)
+                pan = std::clamp (cfg.micX[3] * 0.42f + 0.62f, -0.35f, 0.98f);
             else
             {
                 const float panScale = (s == 0) ? 0.55f : (s == 1 ? 0.75f : 0.94f);
@@ -2292,7 +2480,7 @@ public:
         const float modDepthSamps = 0.00024f * fs;
 
         const float mainCloseAmbFloor = (rIdx == 0 && wLive) ? 0.09f : 0.02f;
-        constexpr float reMicUnityMakeup = 1.38f;
+        constexpr float reMicUnityMakeup = 1.14f;
         constexpr float twoPi = juce::MathConstants<float>::twoPi;
         const float oneMinusErDamp  = 1.0f - erDampCoeff;
         const float oneMinusEr2Damp = 1.0f - er2DampCoeff;
@@ -2335,7 +2523,7 @@ public:
                 continue;
             }
             const bool isFxParallelStand = (s == 1 && cfg.mic2DimMode)
-                                        || ((s == 2 || s == 3) && cfg.farShiftMode);
+                                        || ((s == 2 || s == 3) && isFarShift);
             bool mv = false;
             if (isFxParallelStand)
             {
@@ -2381,15 +2569,15 @@ public:
         const bool stand3Active   = standActive[3];
 
         const bool mic2RoomActive = (! cfg.mic2DimMode)  && stand1Active;
-        const bool mic3RoomActive = (! cfg.farShiftMode) && stand2Active;
-        const bool mic4RoomActive = (! cfg.farShiftMode) && stand3Active;
+        const bool mic3RoomActive = (! isFarShift) && stand2Active;
+        const bool mic4RoomActive = (! isFarShift) && stand3Active;
         const bool anyRoomAmbActive = mic2RoomActive || mic3RoomActive || mic4RoomActive;
         const bool needRoomFdn = anyRoomAmbActive
                               || (stand0Active && (targetMicY[0] > 0.04f || mainCloseAmbFloor > 0.01f));
 
         const bool dim2Active     = cfg.mic2DimMode  && stand1Active;
-        const bool shift3Active   = cfg.farShiftMode && stand2Active;
-        const bool shift4Active   = cfg.farShiftMode && stand3Active;
+        const bool shift3Active   = isFarShift && stand2Active;
+        const bool shift4Active   = isFarShift && stand3Active;
         const bool anyShiftActive = shift3Active || shift4Active;
         const bool anyFxActive    = dim2Active || anyShiftActive;
 
@@ -2902,7 +3090,7 @@ public:
                 }
 
                 // ATRILES 3 Y 4: MICROSHIFT v2 (paralelo puro) vs FAR ROOM (3D ER independientes)
-                if (cfg.farShiftMode)
+                if (isFarShift)
                 {
                     if (anyShiftActive)
                     {
@@ -2922,7 +3110,7 @@ public:
                         farMicroShift.pushInput (srcL, srcR);
                         float sh3 = 0.0f, sh4 = 0.0f;
                         farMicroShift.processStands (cfg.micX[2], smMicY[2], shift3Active, sh3,
-                                                     cfg.micX[3], smMicY[3], shift4Active, sh4, doPhaseSafe);
+                                                     cfg.micX[3], smMicY[3], shift4Active, sh4, doPhaseSafe, curFarMode);
 
                         // Si hay EQ en Mic 3 o Mic 4, acumulamos por separado y aplicamos EQ + M/S al final del chunk!
                         if (doMic3Eq || doMic4Eq)
@@ -3139,7 +3327,7 @@ public:
             }
 
             // Aplicar EQ independiente de Mic 3 y Mic 4 (tanto en FAR ROOM como en MICROSHIFT!)
-            if (cfg.farShiftMode)
+            if (isFarShift)
             {
                 if (anyShiftActive && (doMic3Eq || doMic4Eq))
                 {
@@ -3237,6 +3425,47 @@ public:
                 atkFadePos = 1.0f;
                 atkSmGain  = 1.0f;
                 atkArmed   = true;
+            }
+
+            // GROOVE / PULSE (+STAGE): bombea Mics 2-4 clavado al BPM dejando 1:CLOSE 100% firme al frente!
+            if (anyRoomAmbActive || anyFxActive)
+            {
+                const double safeBpm = std::clamp (cfg.hostBpm, 55.0, 220.0);
+                const double bps     = safeBpm / (60.0 * sr);
+                double beatCur = cfg.isPlaying ? (cfg.ppqPosition + bps * static_cast<double> (offset)) : stageFreeBeatPos;
+
+                if (cfg.pulseStageOn && cfg.pulseDepth > 0.002f)
+                {
+                    float gP = smStagePulseGain;
+                    const float pSm = stagePulseSmoothCoeff;
+                    for (int k = 0; k < chunk; ++k)
+                    {
+                        const float tgt = GroovePulseMath::computeGain (cfg.pulsePattern, cfg.pulseDepth, beatCur);
+                        gP += pSm * (tgt - gP);
+                        if (anyRoomAmbActive) { ambBufL[k] *= gP; ambBufR[k] *= gP; }
+                        if (anyFxActive)      { fxBufL[k]  *= gP; fxBufR[k]  *= gP; }
+                        beatCur += bps;
+                    }
+                    smStagePulseGain = gP;
+                    if (! cfg.isPlaying) stageFreeBeatPos = std::fmod (beatCur, 4.0);
+                }
+                else if (std::abs (smStagePulseGain - 1.0f) > 1e-4f)
+                {
+                    float gP = smStagePulseGain;
+                    const float pSm = stagePulseSmoothCoeff;
+                    for (int k = 0; k < chunk; ++k)
+                    {
+                        gP += pSm * (1.0f - gP);
+                        if (anyRoomAmbActive) { ambBufL[k] *= gP; ambBufR[k] *= gP; }
+                        if (anyFxActive)      { fxBufL[k]  *= gP; fxBufR[k]  *= gP; }
+                    }
+                    smStagePulseGain = gP;
+                }
+                else
+                {
+                    smStagePulseGain = 1.0f;
+                    if (! cfg.isPlaying) stageFreeBeatPos = std::fmod (beatCur + bps * static_cast<double> (chunk), 4.0);
+                }
             }
 
             if (anyRoomAmbActive)
@@ -3354,7 +3583,7 @@ private:
         er2DampLpL = er2DampLpR = 0.0f;
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
-        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true;
+        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true; smStagePulseGain = 1.0f;
     }
 
     void stepRoomProgressiveClear (size_t budget) noexcept
@@ -3412,7 +3641,7 @@ private:
     float lastRoomProfileAir = -1.0f;
     int lastPhaseSrcIdx = -1;
     bool lastMic2DimMode = false;
-    bool lastFarShiftMode = true;
+    bool lastFarMode = 1;
     bool lastPhaseSafeState = true;
     bool lastDeMudState = false;
 
