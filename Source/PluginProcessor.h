@@ -9,6 +9,23 @@
 class ShangriLabModernProcessor : public juce::AudioProcessor
 {
 public:
+    enum MorphParamId : size_t
+    {
+        M_MotionRate = 0, M_MotionDepth,
+        M_PairSpread, M_RoomAttack, M_RoomAirTail, M_GlueDrive,
+        M_Mic1X, M_Mic1Y, M_Mic1Gain,
+        M_Mic2X, M_Mic2Y, M_Mic2Gain,
+        M_Mic3X, M_Mic3Y, M_Mic3Gain,
+        M_Mic4X, M_Mic4Y, M_Mic4Gain,
+        M_ChMix, M_ChDecay, M_ChPre, M_ChWidth,
+        M_EqHpf, M_EqLow, M_EqMid, M_EqHigh, M_EqAir, M_EqWeight,
+        M_Mic2Hpf, M_Mic2Low, M_Mic2Mid, M_Mic2High,
+        M_Mic3Hpf, M_Mic3Low, M_Mic3Mid, M_Mic3High,
+        M_Mic4Hpf, M_Mic4Low, M_Mic4Mid, M_Mic4High,
+        M_CompThresh, M_CompMix, M_ParCompAmt, M_PulseDepth,
+        kNumMorphParams
+    };
+
     ShangriLabModernProcessor();
     ~ShangriLabModernProcessor() override = default;
 
@@ -38,8 +55,10 @@ public:
     void loadCustomIR (const juce::File& file);
     juce::String getLoadedIRName() const { return acousticEngine.getLoadedIRName(); }
 
-    float getOutputVuDb() const { return outputVuDb.load (std::memory_order_relaxed); }
-    float getCompGrDb() const   { return consoleChain.getMainCompGrDb(); }
+    float getOutputVuDb() const    { return outputVuDb.load (std::memory_order_relaxed); }
+    float getCompGrDb() const      { return consoleChain.getMainCompGrDb(); }
+    float getLiveMorphPos() const  { return liveMorphPosAtomic.load (std::memory_order_relaxed); }
+    float getPulseBarPhase() const { return pulseBarPhaseAtomic.load (std::memory_order_relaxed); }
 
     void setSoloMask (std::uint8_t mask) { soloMask.store (mask & 0x0Fu, std::memory_order_relaxed); }
     std::uint8_t getSoloMask() const     { return soloMask.load (std::memory_order_relaxed); }
@@ -57,10 +76,11 @@ public:
     void performRedo();
     void beginUndoTransaction (const juce::String& name = {}) { undoManager.beginNewTransaction (name); }
 
-    // Comparador A / B en memoria (0% CPU, sobrevive al cerrar ventana)
+    // Comparador A / B + MORPH (VERSE <-> CHORUS)
     int  getActiveAbSlot() const noexcept { return activeAbSlot; }
     void selectAbSlot (int slotIdx);
     void copyActiveAbToOther();
+    void syncActiveMorphSnapshotFromLive();
 
     // Gestor de Presets y Packs (.shpreset en ~/Library/Audio/Presets/Ben Bocaz Audio/Shangri-Lab Moderna)
     static juce::File getPresetsRootFolder();
@@ -79,14 +99,25 @@ private:
         return ptr != nullptr ? ptr->load (std::memory_order_relaxed) : 0.0f;
     }
 
+    inline float getMorphed (MorphParamId id) const noexcept
+    {
+        return effectiveMorphVals[static_cast<size_t> (id)];
+    }
+
+    void captureLiveToMorphSlot (int slotIdx) noexcept;
+    void captureValueTreeToMorphSlot (const juce::ValueTree& vt, int slotIdx) noexcept;
+    void updateMorphInterpolation (int numSamples, double hostBpm) noexcept;
+
     void updateFiltersAndChain (bool force = false);
     void processSourceVoicingStage (juce::AudioBuffer<float>& buffer, bool roomOn);
-    void processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn, juce::AudioBuffer<float>* mainTapOut = nullptr);
+    void processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn,
+                           double hostBpm, double ppqPosition, bool isPlaying,
+                           juce::AudioBuffer<float>* mainTapOut = nullptr);
     void processConsoleStage (juce::AudioBuffer<float>& buffer, bool hqMode);
     void processMicroMotion (juce::AudioBuffer<float>& buffer, bool wetSideOnly);
     void processDelayChamberStage (const juce::AudioBuffer<float>& feedBuffer,
                                    juce::AudioBuffer<float>& outputBuffer,
-                                   double hostBpm,
+                                   double hostBpm, double ppqPosition, bool isPlaying,
                                    float extraPreDelayMs);
 
     double currentSampleRate = 44100.0;
@@ -104,15 +135,26 @@ private:
     juce::SmoothedValue<float> smoothedInGain  { 1.0f };
     juce::SmoothedValue<float> smoothedOutGain { 1.0f };
 
-    std::atomic<float> outputVuDb { -60.0f };
-    std::atomic<std::uint8_t> soloMask { 0 };
-    std::atomic<bool> monoCheckAtomic { false };
+    std::atomic<float> outputVuDb          { -60.0f };
+    std::atomic<float> liveMorphPosAtomic  { 0.0f };
+    std::atomic<float> pulseBarPhaseAtomic { 0.0f };
+    std::atomic<std::uint8_t> soloMask     { 0 };
+    std::atomic<bool> monoCheckAtomic      { false };
     std::atomic<std::uint32_t> stateRevision { 0 };
-    std::atomic<bool> needsFilterRefresh { false };
+    std::atomic<bool> needsFilterRefresh   { false };
 
+    // A/B + MORPH lock-free snapshots
     std::array<juce::ValueTree, 2> abSlots;
+    std::array<std::atomic<float>, kNumMorphParams> morphSnapA {};
+    std::array<std::atomic<float>, kNumMorphParams> morphSnapB {};
+    std::array<float, kNumMorphParams> effectiveMorphVals {};
+    std::array<std::atomic<float>*, kNumMorphParams> morphParamPtrs {};
+    std::atomic<bool> morphSnapshotsReady { false };
+    std::atomic<int>  activeAbSlotAtomic  { 0 };
     int  activeAbSlot = 0;
     bool abInitialized = false;
+    float curMorphPos = 0.0f;
+    double freePulsePhase = 0.0;
 
     // Punteros cacheados de APVTS (cero busquedas de strings en el hilo de audio)
     std::atomic<float>* pMode = nullptr;
@@ -120,6 +162,9 @@ private:
     std::atomic<float>* pPhaseAlign = nullptr;
     std::atomic<float>* pPhaseInvert = nullptr;
     std::atomic<float>* pHqMode = nullptr;
+
+    std::atomic<float>* pMorphAmount = nullptr;
+    std::atomic<float>* pMorphGlide = nullptr;
 
     std::atomic<float>* pMotionOn = nullptr;
     std::atomic<float>* pMotionRouting = nullptr;
@@ -155,6 +200,11 @@ private:
     std::atomic<float>* pChamberPreDelay = nullptr;
     std::atomic<float>* pChamberWidth = nullptr;
 
+    std::atomic<float>* pPulseOn = nullptr;
+    std::atomic<float>* pPulseStage = nullptr;
+    std::atomic<float>* pPulsePattern = nullptr;
+    std::atomic<float>* pPulseDepth = nullptr;
+
     std::atomic<float>* pEqOn = nullptr;
     std::atomic<float>* pEqType = nullptr;
     std::atomic<float>* pEqHpf = nullptr;
@@ -165,6 +215,7 @@ private:
     std::atomic<float>* pEqHighFreq = nullptr;
     std::atomic<float>* pEqHigh = nullptr;
     std::atomic<float>* pEqAir = nullptr;
+    std::atomic<float>* pEqWeight = nullptr;
 
     // EQ independiente por microfono (indices 0..2 = Mic 2, Mic 3, Mic 4)
     std::array<std::atomic<float>*, 3> pMicEqOn {}, pMicEqType {}, pMicEqHpf {};
@@ -189,7 +240,7 @@ private:
     float lastOffAxis = -1.0f;
     bool lastMainStereo = false;
     int lastEqType = -1, lastLowF = -1, lastMidF = -1, lastHighF = -1;
-    float lastHpf = -1.0f, lastLow = -99.0f, lastMid = -99.0f, lastHigh = -99.0f, lastAir = -1.0f;
+    float lastHpf = -1.0f, lastLow = -99.0f, lastMid = -99.0f, lastHigh = -99.0f, lastAir = -1.0f, lastWeight = -1.0f;
 
     struct MicEqCache
     {
