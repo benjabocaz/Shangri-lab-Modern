@@ -5,11 +5,11 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <vector>
 
 //==============================================================================
 // Cache compartido de graficos en RAM (1 sola copia para todas las instancias):
-// Assets base, perillas titanio 2x, caratulas VU 2x, fondo chasis titanio 2x
-// y fondos de las 2 salas (Metro / Glass y Dry Booth) en Retina 2x.
+// Lazy Loading de salas (Metro / Dry Booth) y 9 fuentes (~70% menos RAM UI!)
 // Se libera 100% automaticamente al cerrar el ultimo editor abierto.
 //==============================================================================
 struct SharedModernAssets
@@ -21,12 +21,24 @@ struct SharedModernAssets
     const juce::Image& getOrCreateEditorBg (int width, int height, bool stageExpanded);
     const juce::Image& getOrCreateStageRoomBg (int roomIdx, int width, int height);
 
-    juce::Image metroImg, boothImg;
-    std::array<juce::Image, 7> sourceImgs;
+    const juce::Image& getSourceImage (int idx);
+    const juce::Image& getLineDirectImage();
+    const juce::Image& getFrfrGuitarImage();
+    const juce::Image& getFrfrBassImage();
+
     std::array<juce::Image, 3> micImgs;    // 0: Main Mono, 1: Main X-Y, 2: Stereo Pair
     std::array<juce::Image, 2> farMicImgs; // 0: Far L, 1: Far R
 
 private:
+    juce::Image loadRoomRawTemp (int roomIdx) const;
+    static juce::Image loadBinaryResourceImage (int resIdx);
+
+    std::array<int, 2> roomResIdx   { -1, -1 };
+    std::array<int, 7> sourceResIdx { -1, -1, -1, -1, -1, -1, -1 };
+    int lineDirectResIdx = -1, frfrGuitarResIdx = -1, frfrBassResIdx = -1;
+
+    std::array<juce::Image, 7> sourceImgs;
+    juce::Image lineDirectImg, frfrGuitarImg, frfrBassImg;
     std::map<int, juce::Image> knobCapCache;
 
     juce::Image vuFaceOut, vuFaceGr;
@@ -42,8 +54,7 @@ private:
 };
 
 //==============================================================================
-// LookAndFeel Titanio / Aluminio Cepillado Hi-Fi (v2.0)
-// Perillas compartidas en RAM Retina 2x via SharedModernAssets — 0% duplicacion
+// LookAndFeel Titanio / Aluminio Cepillado Hi-Fi (v2.3)
 //==============================================================================
 class ModernTitaniumLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -82,6 +93,137 @@ public:
 };
 
 //==============================================================================
+// ModernMiniIconButton (Flechas vectoriales nitidas <, >, Undo, Redo)
+//==============================================================================
+class ModernMiniIconButton : public juce::Button
+{
+public:
+    enum class IconType { Prev, Next, Undo, Redo };
+
+    ModernMiniIconButton (const juce::String& name, IconType type)
+        : juce::Button (name), iconType (type)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    void paintButton (juce::Graphics& g, bool isOver, bool isDown) override;
+
+private:
+    IconType iconType;
+};
+
+//==============================================================================
+// ModernSlotTabButton (Pestana EQ por microfono con mini LED independiente)
+//==============================================================================
+class ModernSlotTabButton : public juce::Button
+{
+public:
+    ModernSlotTabButton (const juce::String& name, juce::Colour accentCol)
+        : juce::Button (name), accent (accentCol)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    void setSelected (bool sel) { if (selected != sel) { selected = sel; repaint(); } }
+    void setModuleActive (bool act) { if (moduleActive != act) { moduleActive = act; repaint(); } }
+    void setAccentColour (juce::Colour col) { if (accent != col) { accent = col; repaint(); } }
+
+    void paintButton (juce::Graphics& g, bool isMouseOverButton, bool) override;
+
+private:
+    juce::Colour accent;
+    bool selected = false;
+    bool moduleActive = false;
+};
+
+//==============================================================================
+// ModernAnalogHpfKnob (Hardware HPF Titanio 420px)
+//==============================================================================
+class ModernAnalogHpfKnob : public juce::Component
+{
+public:
+    explicit ModernAnalogHpfKnob (juce::AudioProcessorValueTreeState& apvtsRef);
+    void rebindParameter (juce::AudioProcessorValueTreeState& apvtsRef, const juce::String& paramId);
+    std::function<void (float)> onUserValueChanged;
+
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
+    void mouseDoubleClick (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    void mouseMove (const juce::MouseEvent& e) override;
+    void mouseExit (const juce::MouseEvent& e) override;
+
+private:
+    float valueToAngle (float hz) const noexcept;
+
+    juce::SharedResourcePointer<SharedModernAssets> assets;
+    std::unique_ptr<juce::ParameterAttachment> hpfAtt;
+    float currentHz = 20.0f;
+    float dragStartHz = 20.0f;
+    float dragStartY = 0.0f;
+    bool isDragging = false;
+    bool isHovered = false;
+};
+
+//==============================================================================
+// ModernDualConcentricEqKnob (Perilla Concentrica Doble Titanio — 0 Menus!)
+//==============================================================================
+class ModernDualConcentricEqKnob : public juce::Component
+{
+public:
+    ModernDualConcentricEqKnob (juce::AudioProcessorValueTreeState& apvtsRef,
+                                const juce::String& titleText,
+                                const juce::String& unitText,
+                                const juce::String& gainParamId,
+                                const juce::String& freqParamId,
+                                const juce::StringArray& freqLabelsList);
+
+    void setFreqLabels (const juce::StringArray& newLabels);
+    void rebindParameters (juce::AudioProcessorValueTreeState& apvtsRef,
+                           const juce::String& gainParamId,
+                           const juce::String& freqParamId);
+    std::function<void (float)> onUserGainChanged;
+    std::function<void (int)>   onUserFreqChanged;
+
+    void paint (juce::Graphics& g) override;
+    void mouseMove (const juce::MouseEvent& e) override;
+    void mouseExit (const juce::MouseEvent& e) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
+    void mouseDoubleClick (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+
+private:
+    enum class DragTarget { None, InnerGain, OuterFreq };
+
+    juce::Point<float> getDialCentre() const noexcept;
+    float getOuterRadius() const noexcept;
+    float getInnerRadius() const noexcept;
+    float freqIndexToAngle (int idx) const noexcept;
+    int findClickedFreqLabel (juce::Point<float> pt) const noexcept;
+
+    juce::SharedResourcePointer<SharedModernAssets> assets;
+    juce::String title, unitLabel;
+    juce::StringArray freqLabels;
+
+    std::unique_ptr<juce::ParameterAttachment> gainAtt;
+    std::unique_ptr<juce::ParameterAttachment> freqAtt;
+
+    float gainDb = 0.0f;
+    int freqIdx = 2;
+
+    DragTarget dragTarget = DragTarget::None;
+    DragTarget hoverTarget = DragTarget::None;
+    float dragStartY = 0.0f;
+    float dragStartX = 0.0f;
+    float dragStartGain = 0.0f;
+    int dragStartFreq = 2;
+};
+
+//==============================================================================
 // ModernVuMeter (Caratula 2x compartida + solo redibuja aguja + pausa isShowing())
 //==============================================================================
 class ModernVuMeter : public juce::Component, private juce::Timer
@@ -103,8 +245,7 @@ private:
 };
 
 //==============================================================================
-// Modern4MicStagePad (Opaco + Punteros cacheados + 15 Hz + pausa isShowing()
-// + Fondos de sala 2x compartidos en SharedModernAssets)
+// Modern4MicStagePad (Opaco + Capa estatica 2x + Shift-axis lock + 9 fuentes)
 //==============================================================================
 class Modern4MicStagePad : public juce::Component, private juce::Timer
 {
@@ -113,7 +254,7 @@ public:
     ~Modern4MicStagePad() override;
 
     void setSnapToCenter (bool snap) { snapToCenter = snap; }
-    void setLinkFarMics (bool link) { linkFarMics = link; repaint(); }
+    void setLinkFarMics (bool link) { linkFarMics = link; stageStaticDirty = true; repaint(); }
     bool isFarMicsLinked() const { return linkFarMics; }
     void setShowTipsOverlay (bool show) { showTipsOverlay = show; repaint(); }
     void setSelectedStand (int idx);
@@ -175,14 +316,14 @@ private:
     juce::Rectangle<float> getStandTagRect (int idx, juce::Rectangle<float> area) const;
     int findTargetStand (juce::Point<float> pt, juce::Rectangle<float> area, float& outMinDist, bool preferSelected) const;
     void updateStandFromBasePoint (int idx, juce::Point<float> targetBase, juce::Rectangle<float> area);
-    void drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, float scale, float alpha) const;
+    void drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, int monitorIdx, bool mainStereo, float scale, float alpha) const;
     void drawTipsOverlay (juce::Graphics& g, juce::Rectangle<float> area, int sourceIdx) const;
+    void rebuildStageStaticCache (int w, int h);
 
     ShangriLabModernProcessor& processor;
     juce::AudioProcessorValueTreeState& apvts;
     juce::SharedResourcePointer<SharedModernAssets> assets;
 
-    // Punteros cacheados (cero busquedas de strings en timerCallback/paint/mouse!)
     std::atomic<float>* pRoomOn = nullptr;
     std::atomic<float>* pPhaseAlign = nullptr;
     std::atomic<float>* pMainStereo = nullptr;
@@ -208,6 +349,23 @@ private:
     int selectedStand = 0;
     int hoveredStand = -1;
     juce::Point<float> dragOffset { 0.0f, 0.0f };
+    juce::Point<float> dragStartBase { 0.0f, 0.0f };
+    int dragAxisLock = 0;
+
+    juce::Image stageStaticCache;
+    int stageStaticW = 0, stageStaticH = 0;
+    bool stageStaticDirty = true;
+};
+
+//==============================================================================
+// ScaledCanvasRoot (Contenedor logico 1260x790 escalable suavemente 0.75x..1.35x)
+//==============================================================================
+class ScaledCanvasRoot : public juce::Component
+{
+public:
+    ScaledCanvasRoot() { setOpaque (true); }
+    std::function<void (juce::Graphics&)> onPaint;
+    void paint (juce::Graphics& g) override { if (onPaint) onPaint (g); }
 };
 
 class ShangriLabModernEditor : public juce::AudioProcessorEditor,
@@ -222,50 +380,99 @@ public:
 
 private:
     void timerCallback() override;
+    void layoutControls();
     void openIRFileChooser();
     void applyFactoryPreset (int idx);
+    void rebuildPresetMenu (const juce::String& selectPathOrEmpty = {}, int selectFactoryIdx = -1);
+    void syncPresetBoxSelectionOnly (const juce::String& selectPathOrEmpty, int selectFactoryIdx);
+    void selectPresetByMenuId (int menuId);
+    void stepPreset (int delta);
+    void showPresetPackMenu();
+    void openSavePresetDialog();
+    void openImportPackDialog();
+    void updateAbButtonsUI();
+    void updateUndoRedoButtonsUI();
+    void syncUiPrefsFromState();
     void updateSoloButtonsUI();
     void updateSelectedStandButtonsUI (int selIdx);
     void updateStandModeLabels (bool mic2Dim, bool farShift);
     void updateHqModeButtonText();
     void updateModeVisuals (int modeIdx);
     void updateRightRackLabels (int chamberIdx, bool syncOn);
+    void updateEqFreqLabelsForModel (int eqModelIdx);
+    void setActiveEqSlot (int slotIdx);
+    void updateEqSlotHeaderUI();
+    void mirrorEqParamIfLinked (const juce::String& paramSuffix, float plainVal);
+    void updateMonitorBoxForSource (int sourceIdx);
     void endLinkedFarGesture();
-    void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text, bool onLightPanel = true);
+    void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text, bool onLightPanel = true, int dragSensitivityPx = 360);
     void setupStandKnob (juce::Slider& slider, juce::TextButton& selectBtn, const juce::String& text, int standIdx);
     void setupCombo (juce::ComboBox& box, const juce::StringArray& items, juce::Label& label, const juce::String& text, bool onLightPanel = true);
 
     ShangriLabModernProcessor& audioProcessor;
     juce::SharedResourcePointer<SharedModernAssets> assets;
     ModernTitaniumLookAndFeel modernLAF;
+    ScaledCanvasRoot canvasRoot;
     ModernVuMeter vuMeter;
     Modern4MicStagePad roomPad;
 
-    // Punteros cacheados en el editor (cero busquedas de strings en timerCallback)
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pChamberType = nullptr;
     std::atomic<float>* pDelaySync = nullptr;
     std::atomic<float>* pMic2DimMode = nullptr;
     std::atomic<float>* pFarShiftMode = nullptr;
+    std::array<std::atomic<float>*, 4> pEqSlotOn {};
+    std::array<std::atomic<float>*, 4> pEqSlotType {};
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
+    float lastSavedUiScale = 1.0f;
+    int activeEqSlot = 0;
+    bool isSwitchingEqSlot = false;
     bool syncingFarGains = false;
     bool isApplyingPreset = false;
     bool sourcePopupWasActive = false;
     int sourceGraceTicks = 0;
     int linkedFarPartnerIdx = -1;
     int lastModeIdx = -1;
+    int lastEqModelIdx = -1;
+    int lastSourceForMonIdx = -1;
     int lastChamberTypeIdx = -1;
     bool lastDelaySyncState = true;
     bool lastMic2DimState = false;
     bool lastFarShiftState = true;
     bool lastHqBtnState = true;
+    bool lastCanUndo = false;
+    bool lastCanRedo = false;
+    int  lastAbSlotUi = -1;
+    std::uint32_t lastStateRevision = 0;
     juce::String lastIrName;
 
+    struct PresetEntry
+    {
+        int menuId = 1;
+        bool isFactory = true;
+        int factoryIdx = 0;
+        juce::String bankName;
+        juce::String displayName;
+        juce::File file;
+    };
+    std::vector<PresetEntry> presetEntries;
+    int activePresetMenuId = 1;
+
     juce::Label presetLbl;
+    ModernMiniIconButton prevPresetBtn { "PrevPreset", ModernMiniIconButton::IconType::Prev };
     juce::ComboBox presetBox;
+    ModernMiniIconButton nextPresetBtn { "NextPreset", ModernMiniIconButton::IconType::Next };
+    juce::TextButton presetMenuBtn { "PACK" };
+    juce::TextButton abABtn    { "A" };
+    juce::TextButton abBBtn    { "B" };
+    juce::TextButton abCopyBtn { "A>B" };
+    ModernMiniIconButton undoBtn { "Undo", ModernMiniIconButton::IconType::Undo };
+    ModernMiniIconButton redoBtn { "Redo", ModernMiniIconButton::IconType::Redo };
+    juce::ToggleButton monoCheckBtn { "MONO" };
+    juce::ToggleButton ioLockBtn    { "IN/OUT LOCK" };
     juce::ToggleButton snapCenterBtn { "SNAP CENTER" };
     juce::ToggleButton link34Btn     { "LINK 3+4" };
     juce::TextButton centerSelBtn    { "CENTER MIC" };
@@ -275,7 +482,6 @@ private:
 
     juce::TextButton solo1Btn { "S" }, solo2Btn { "S" }, solo3Btn { "S" }, solo4Btn { "S" };
     juce::TextButton mic1SelBtn, mic2SelBtn, mic3SelBtn, mic4SelBtn;
-    // Mini botones LED de modo paralelo (DIM en Atril 2, SHF en Atriles 3+4)
     juce::TextButton mic2DimBtn  { "D" };
     juce::TextButton farShiftBtn { "M" };
 
@@ -296,23 +502,36 @@ private:
     juce::TextButton loadIRBtn       { "LOAD IR (.WAV)" };
     juce::Label irNameLbl;
 
+    // Selector de canal EQ por microfono (MAIN | 2:RM/DIM | 3:SH/FAR L | 4:SH/FAR R)
+    ModernSlotTabButton eqSlotMainBtn { "MAIN",   juce::Colour (0xff48aef7) };
+    ModernSlotTabButton eqSlotMic2Btn { "2:RM",   juce::Colour (0xff5ce6b8) };
+    ModernSlotTabButton eqSlotMic3Btn { "3:SH L", juce::Colour (0xff4cd4ff) };
+    ModernSlotTabButton eqSlotMic4Btn { "4:SH R", juce::Colour (0xffdbe8f5) };
+    juce::Label         eqSlotInfoLbl;
+
+    // Hardware EQ Titanio (HPF + 3 Concentricas de 5 frecuencias + Fresh Air)
+    ModernAnalogHpfKnob        eqHpfKnob;
+    ModernDualConcentricEqKnob eqLowDualKnob;
+    ModernDualConcentricEqKnob eqMidDualKnob;
+    ModernDualConcentricEqKnob eqHighDualKnob;
+
     UserComboBox sourceBox;
     juce::ComboBox modeBox, chainBox, motionRouteBox, motionModeBox, monitorBox, roomBox, wallsBox, preampBox, chamberBox;
-    juce::ComboBox eqTypeBox, eqLowFreqBox, eqMidFreqBox, eqHighFreqBox, compBox, parRouteBox;
+    juce::ComboBox eqTypeBox, compBox, parRouteBox;
     juce::Label modeLbl, chainLbl, motionRouteLbl, motionModeLbl, sourceLbl, monitorLbl, roomLbl, wallsLbl, preampLbl, chamberLbl;
     juce::Label eqTypeLbl, compLbl, parRouteLbl;
 
     juce::Slider motionRateSlider, motionDepthSlider, inGainSlider, glueDriveSlider;
     juce::Slider mic1GainSlider, mic2GainSlider, mic3GainSlider, mic4GainSlider;
-    juce::Slider pairWidthSlider, airTailSlider;
+    juce::Slider pairWidthSlider, stageAttackSlider, airTailSlider;
     juce::Slider chMixSlider, chDecaySlider, chPreSlider, chWidthSlider;
-    juce::Slider eqHpfSlider, eqLowSlider, eqMidSlider, eqHighSlider, eqAirSlider;
+    juce::Slider eqAirSlider;
     juce::Slider compThreshSlider, compMixSlider, parAmtSlider, outGainSlider;
 
     juce::Label motionRateLbl, motionDepthLbl, inGainLbl, glueDriveLbl;
-    juce::Label pairWidthLbl, airTailLbl;
+    juce::Label pairWidthLbl, stageAttackLbl, airTailLbl;
     juce::Label chMixLbl, chDecayLbl, chPreLbl, chWidthLbl;
-    juce::Label eqHpfLbl, eqLowLbl, eqMidLbl, eqHighLbl, eqAirLbl;
+    juce::Label eqAirLbl;
     juce::Label compThreshLbl, compMixLbl, parAmtLbl, outGainLbl;
 
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -323,12 +542,12 @@ private:
     std::unique_ptr<ButtonAtt> mic2DimAtt, farShiftAtt;
     std::unique_ptr<ButtonAtt> eqOnAtt, compOnAtt, compScLinkAtt, compScFiltAtt, parCompOnAtt;
     std::unique_ptr<ComboAtt>  modeAtt, chainAtt, motionRouteAtt, motionModeAtt, sourceAtt, monitorAtt, roomAtt, wallsAtt, preampAtt, chamberAtt;
-    std::unique_ptr<ComboAtt>  eqTypeAtt, eqLowFreqAtt, eqMidFreqAtt, eqHighFreqAtt, compAtt, parRouteAtt;
+    std::unique_ptr<ComboAtt>  eqTypeAtt, compAtt, parRouteAtt;
     std::unique_ptr<SliderAtt> motionRateAtt, motionDepthAtt, inGainAtt, glueDriveAtt;
     std::unique_ptr<SliderAtt> mic1GainAtt, mic2GainAtt, mic3GainAtt, mic4GainAtt;
-    std::unique_ptr<SliderAtt> pairWidthAtt, airTailAtt;
+    std::unique_ptr<SliderAtt> pairWidthAtt, stageAttackAtt, airTailAtt;
     std::unique_ptr<SliderAtt> chMixAtt, chDecayAtt, chPreAtt, chWidthAtt;
-    std::unique_ptr<SliderAtt> eqHpfAtt, eqLowAtt, eqMidAtt, eqHighAtt, eqAirAtt;
+    std::unique_ptr<SliderAtt> eqAirAtt;
     std::unique_ptr<SliderAtt> compThreshAtt, compMixAtt, parAmtAtt, outGainAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ShangriLabModernEditor)
