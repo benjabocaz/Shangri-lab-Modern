@@ -1,4 +1,4 @@
-name: Build Shangri-Lab Modern (AU)
+name: Build Shangri-Lab Moderna (AU)
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-macos-au:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
 
@@ -24,5 +24,6 @@ jobs:
       - name: Upload AU Artifact
         uses: actions/upload-artifact@v6
         with:
-          name: ShangriLabModern-AU
-          path: build/ShangriLabModern_artefacts/Release/AU/Shangri-Lab Modern.component
+          name: ShangriLabModerna-AU
+          path: build/ShangriLabModern_artefacts/Release/AU/Shangri-Lab Moderna.component
+          if-no-files-found: error
