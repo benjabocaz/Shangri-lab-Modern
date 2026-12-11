@@ -5,7 +5,7 @@ ShangriLabModernProcessor::ShangriLabModernProcessor()
     : AudioProcessor (BusesProperties()
         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "Parameters", createParameterLayout())
+      apvts (*this, &undoManager, "Parameters", createParameterLayout())
 {
     pMode            = apvts.getRawParameterValue ("mode");
     pChainOrder      = apvts.getRawParameterValue ("chainOrder");
@@ -25,6 +25,7 @@ ShangriLabModernProcessor::ShangriLabModernProcessor()
     pMic2DimMode     = apvts.getRawParameterValue ("mic2DimMode");
     pFarShiftMode    = apvts.getRawParameterValue ("farShiftMode");
     pPairSpread      = apvts.getRawParameterValue ("pairSpread");
+    pRoomAttack      = apvts.getRawParameterValue ("roomAttack");
     pRoomAirTail     = apvts.getRawParameterValue ("roomAirTail");
 
     pSource          = apvts.getRawParameterValue ("source");
@@ -61,6 +62,20 @@ ShangriLabModernProcessor::ShangriLabModernProcessor()
     pEqHigh          = apvts.getRawParameterValue ("eqHigh");
     pEqAir           = apvts.getRawParameterValue ("eqAir");
 
+    for (size_t m = 0; m < 3; ++m)
+    {
+        const juce::String pfx = "eqMic" + juce::String (static_cast<int> (m) + 2);
+        pMicEqOn[m]       = apvts.getRawParameterValue (pfx + "On");
+        pMicEqType[m]     = apvts.getRawParameterValue (pfx + "Type");
+        pMicEqHpf[m]      = apvts.getRawParameterValue (pfx + "Hpf");
+        pMicEqLowFreq[m]  = apvts.getRawParameterValue (pfx + "LowFreq");
+        pMicEqLow[m]      = apvts.getRawParameterValue (pfx + "Low");
+        pMicEqMidFreq[m]  = apvts.getRawParameterValue (pfx + "MidFreq");
+        pMicEqMid[m]      = apvts.getRawParameterValue (pfx + "Mid");
+        pMicEqHighFreq[m] = apvts.getRawParameterValue (pfx + "HighFreq");
+        pMicEqHigh[m]     = apvts.getRawParameterValue (pfx + "High");
+    }
+
     pCompOn          = apvts.getRawParameterValue ("compOn");
     pCompType        = apvts.getRawParameterValue ("compType");
     pCompThresh      = apvts.getRawParameterValue ("compThresh");
@@ -94,7 +109,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseInvert", "Polarity Invert", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("hqMode", "Mixing 2x HQ (OFF = Tracking 0ms)", true));
 
-    // Micro-Motion (0: Vocal Drift, 1: Wide Micro-Pan, 2: Orbit AM+FM)
     p.push_back (std::make_unique<juce::AudioParameterBool> ("motionOn", "Micro-Motion ON", false));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "motionRouting", "Motion Routing", juce::StringArray {
@@ -109,19 +123,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
         juce::NormalisableRange<float> (0.05f, 6.0f, 0.01f, 0.45f), 0.35f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("motionDepth", "Motion Depth", 0.0f, 1.0f, 0.28f));
 
-    // Sala Moderna 3D + Modos Duales en Atril 2 (DIM/ROOM) y Atriles 3+4 (SHIFT/FAR)
     p.push_back (std::make_unique<juce::AudioParameterBool> ("roomOn", "Stage Power", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("roomDeMud", "Stage De-Mud", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("mainStereo", "Close Stereo", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("mic2DimMode", "Mic 2 Dimension Mode (OFF = Room Pair)", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("farShiftMode", "Mics 3+4 MicroShift Mode (OFF = Far Room)", true));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("pairSpread", "FX / Pair Wide", 0.0f, 1.5f, 1.0f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAttack", "Stage Attack (Mics 2-4)", 0.0f, 1.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAirTail", "Room Air / Tail", 0.0f, 1.0f, 0.42f));
 
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "source", "Source", juce::StringArray {
             "Vocals", "Drums", "Guitar / Piano / Synth", "Monitors",
-            "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)"
+            "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)",
+            "Line / Direct", "FRFR Cab"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "monitorType", "Monitor", juce::StringArray { "Hi-Fi Reference", "NS-10 Nearfield", "Club Sub-Monitor" }, 0));
@@ -130,14 +145,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "walls", "Acoustics", juce::StringArray { "Tight / Controlled", "Bright / Open" }, 1));
 
-    // EP-1 Glue & Preamp (Bandpass potente + Low Rec LR2)
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "preampCircuit", "EP-1 Glue & Preamp", juce::StringArray {
             "EP-1 Glue + Low Rec", "EP-1 Pure (0ms)", "Modern Solid-State", "Hi-Fi Tube"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("glueDrive", "Glue / Drive", 0.0f, 1.0f, 0.25f));
 
-    // 4 Atriles: 1:CLOSE, 2:ROOM / DIM, 3:SHF L / FAR L, 4:SHF R / FAR R
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic1X", "Close Stand X", -1.0f, 1.0f,  0.00f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic1Y", "Close Stand Y",  0.0f, 1.0f,  0.16f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic1Gain", "Close Level", 0.0f, 1.5f,  1.00f));
@@ -154,7 +167,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Y", "Shift R / Far R Y",  0.0f, 1.0f,  0.45f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Gain", "Shift R / Far R Level", 0.0f, 1.5f, 0.24f));
 
-    // Modern Delay & Chamber (v2.2.0: suma "Delay + Reverb" en indice 5, preservando 0..4 intactos!)
     p.push_back (std::make_unique<juce::AudioParameterBool> ("chamberOn", "Delay / Chamber Power", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("delaySync", "Delay BPM Sync", true));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
@@ -166,7 +178,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberPreDelay", "Time / Pre (ms)", 0.0f, 600.0f, 350.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("chamberWidth", "Width", 0.0f, 1.5f, 1.0f));
 
-    // Modern Surgical EQ (5 Perillas)
+    // Modern Surgical EQ (5 frecuencias autenticas por banda)
     p.push_back (std::make_unique<juce::AudioParameterBool> ("eqOn", "EQ Power", true));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "eqType", "EQ Model", juce::StringArray {
@@ -174,17 +186,38 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqHpf", "HPF (Hz)", 20.0f, 300.0f, 20.0f));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "eqLowFreq", "Low Freq", juce::StringArray { "60 Hz", "110 Hz", "220 Hz" }, 1));
+        "eqLowFreq", "Low Freq", juce::StringArray { "Pos 1 (Sub)", "Pos 2 (Low)", "Pos 3 (Warm)", "Pos 4 (Upper)", "Pos 5 (Body)" }, 2));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqLow", "Low (dB)", -12.0f, 12.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "eqMidFreq", "Mid Freq", juce::StringArray { "350 Hz", "700 Hz", "1.6 kHz", "3.2 kHz", "4.8 kHz" }, 2));
+        "eqMidFreq", "Mid Freq", juce::StringArray { "Pos 1 (Low-Mid)", "Pos 2 (Warm-Mid)", "Pos 3 (Core)", "Pos 4 (Presence)", "Pos 5 (Bite)" }, 2));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqMid", "Mid (dB)", -12.0f, 12.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "eqHighFreq", "High Freq", juce::StringArray { "10 kHz", "12 kHz", "16 kHz" }, 1));
+        "eqHighFreq", "High Freq", juce::StringArray { "Pos 1 (Presence)", "Pos 2 (Sheen)", "Pos 3 (Classic)", "Pos 4 (Air)", "Pos 5 (Ultra)" }, 2));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqHigh", "High (dB)", -12.0f, 12.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqAir", "Fresh Air", 0.0f, 1.0f, 0.0f));
 
-    // Modern Dynamics (OTT / Multipressor con Auto-Gain RMS + Modern VCA)
+    // EQ independiente por microfono (Mic 2: Room/Dim, Mic 3: Shf/Far L, Mic 4: Shf/Far R — OFF = 0.0% CPU!)
+    for (int m = 2; m <= 4; ++m)
+    {
+        const juce::String pfx = "eqMic" + juce::String (m);
+        const juce::String lbl = "Mic " + juce::String (m) + " EQ ";
+        p.push_back (std::make_unique<juce::AudioParameterBool> (pfx + "On", lbl + "Power", false));
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pfx + "Type", lbl + "Model", juce::StringArray {
+                "Modern Surgical (Pro)", "Modern Mastering", "Pop Air EQ", "SSL Clean"
+            }, 0));
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (pfx + "Hpf", lbl + "HPF (Hz)", 20.0f, 300.0f, 20.0f));
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pfx + "LowFreq", lbl + "Low Freq", juce::StringArray { "Pos 1 (Sub)", "Pos 2 (Low)", "Pos 3 (Warm)", "Pos 4 (Upper)", "Pos 5 (Body)" }, 2));
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (pfx + "Low", lbl + "Low (dB)", -12.0f, 12.0f, 0.0f));
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pfx + "MidFreq", lbl + "Mid Freq", juce::StringArray { "Pos 1 (Low-Mid)", "Pos 2 (Warm-Mid)", "Pos 3 (Core)", "Pos 4 (Presence)", "Pos 5 (Bite)" }, 2));
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (pfx + "Mid", lbl + "Mid (dB)", -12.0f, 12.0f, 0.0f));
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pfx + "HighFreq", lbl + "High Freq", juce::StringArray { "Pos 1 (Presence)", "Pos 2 (Sheen)", "Pos 3 (Classic)", "Pos 4 (Air)", "Pos 5 (Ultra)" }, 2));
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (pfx + "High", lbl + "High (dB)", -12.0f, 12.0f, 0.0f));
+    }
+
     p.push_back (std::make_unique<juce::AudioParameterBool> ("compOn", "Compressor Power", true));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "compType", "Comp Model", juce::StringArray {
@@ -198,9 +231,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterBool> ("parCompOn", "Parallel Punch ON", false));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("parCompAmt", "Parallel Blend", 0.0f, 1.0f, 0.35f));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "parCompRoute", "Parallel Target", juce::StringArray { "All Bus", "Stage Mics" }, 1));
+        "parCompRoute", "Parallel Target", juce::StringArray { "All Bus", "Stage Mics", "Delay / Ch", "Close Mic" }, 1));
 
-    // Master Input & Output
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("inputGain",  "Input (dB)",  -18.0f, 18.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("outputGain", "Output (dB)", -18.0f, 12.0f, 0.0f));
 
@@ -225,7 +257,6 @@ void ShangriLabModernProcessor::prepareToPlay (double sampleRate, int samplesPer
     consoleChain.prepare (sampleRate, samplesPerBlock);
     acousticEngine.prepare (sampleRate, samplesPerBlock);
 
-    // Pre-asignacion holgada para cero realocaciones en el hilo de audio ante bloques variables de Logic
     const int safeScratchSamples = std::max (4096, samplesPerBlock * 2);
     chamberScratch.setSize    (2, safeScratchSamples, false, false, true);
     dryTapBuffer.setSize      (2, safeScratchSamples, false, false, true);
@@ -240,10 +271,22 @@ void ShangriLabModernProcessor::prepareToPlay (double sampleRate, int samplesPer
     lastHqMode = hqMode;
     setLatencySamples (hqMode ? consoleChain.getOversampledLatencySamples() : 0);
 
+    silentSamplesCount = 0;
+    isSleeping = false;
+
     updateFiltersAndChain (true);
 }
 
-void ShangriLabModernProcessor::releaseResources() {}
+void ShangriLabModernProcessor::releaseResources()
+{
+    acousticEngine.reset();
+    consoleChain.reset();
+    microMotionFX.reset();
+    monitorVoicing.reset();
+    cabVoicing.reset();
+    silentSamplesCount = 0;
+    isSleeping = false;
+}
 
 bool ShangriLabModernProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
@@ -260,6 +303,7 @@ void ShangriLabModernProcessor::updateFiltersAndChain (bool force)
     const int monIdx      = static_cast<int> (loadParam (pMonitorType));
     const int preampCirc  = static_cast<int> (loadParam (pPreampCircuit));
     const float drvAmt    = loadParam (pGlueDrive);
+    const bool mainSt     = loadParam (pMainStereo) >= 0.5f;
 
     const float mic1X = loadParam (pMicX[0]);
     const float mic1Y = loadParam (pMicY[0]);
@@ -272,14 +316,22 @@ void ShangriLabModernProcessor::updateFiltersAndChain (bool force)
         lastPreampCircuit = preampCirc;
     }
 
-    if (force || srcIdx != lastSrcIdx || monIdx != lastMonIdx
-        || std::abs (drvAmt - lastDrvAmt) > 0.002f || std::abs (offAxisNorm - lastOffAxis) > 0.01f)
+    const bool fullVoicingChanged = force || srcIdx != lastSrcIdx || monIdx != lastMonIdx
+                                 || mainSt != lastMainStereo || std::abs (drvAmt - lastDrvAmt) > 0.002f;
+    if (fullVoicingChanged)
     {
         monitorVoicing.configure (srcIdx == 3, monIdx, drvAmt, offAxisNorm);
-        cabVoicing.configure (srcIdx, drvAmt, offAxisNorm);
-        lastSrcIdx  = srcIdx;
-        lastMonIdx  = monIdx;
-        lastDrvAmt  = drvAmt;
+        cabVoicing.configure (srcIdx, monIdx, drvAmt, offAxisNorm, mainSt);
+        lastSrcIdx     = srcIdx;
+        lastMonIdx     = monIdx;
+        lastDrvAmt     = drvAmt;
+        lastOffAxis    = offAxisNorm;
+        lastMainStereo = mainSt;
+    }
+    else if (std::abs (offAxisNorm - lastOffAxis) > 0.015f)
+    {
+        monitorVoicing.updateOffAxisOnly (offAxisNorm);
+        cabVoicing.updateOffAxisOnly (offAxisNorm);
         lastOffAxis = offAxisNorm;
     }
 
@@ -303,6 +355,30 @@ void ShangriLabModernProcessor::updateFiltersAndChain (bool force)
         lastEqType = eqType;
         lastLowF = lowFreqIdx; lastMidF = midFreqIdx; lastHighF = highFreqIdx;
         lastHpf = hpf; lastLow = low; lastMid = mid; lastHigh = high; lastAir = air;
+    }
+
+    for (size_t m = 0; m < 3; ++m)
+    {
+        const bool  mOn    = loadParam (pMicEqOn[m]) >= 0.5f;
+        const int   mType  = static_cast<int> (loadParam (pMicEqType[m]));
+        const float mHpf   = loadParam (pMicEqHpf[m]);
+        const int   mLowF  = static_cast<int> (loadParam (pMicEqLowFreq[m]));
+        const float mLow   = loadParam (pMicEqLow[m]);
+        const int   mMidF  = static_cast<int> (loadParam (pMicEqMidFreq[m]));
+        const float mMid   = loadParam (pMicEqMid[m]);
+        const int   mHighF = static_cast<int> (loadParam (pMicEqHighFreq[m]));
+        const float mHigh  = loadParam (pMicEqHigh[m]);
+        auto& c = lastMicEq[m];
+
+        if (force || mOn != c.on
+            || (mOn && (mType != c.type || mLowF != c.lowF || mMidF != c.midF || mHighF != c.highF
+                     || std::abs (mHpf - c.hpf) > 0.05f || std::abs (mLow - c.low) > 0.01f
+                     || std::abs (mMid - c.mid) > 0.01f || std::abs (mHigh - c.high) > 0.01f)))
+        {
+            acousticEngine.updateMicEq (static_cast<int> (m) + 2, mOn, mType, mHpf, mLowF, mLow, mMidF, mMid, mHighF, mHigh);
+            c.on = mOn; c.type = mType; c.lowF = mLowF; c.midF = mMidF; c.highF = mHighF;
+            c.hpf = mHpf; c.low = mLow; c.mid = mMid; c.high = mHigh;
+        }
     }
 
     const int compType  = static_cast<int> (loadParam (pCompType));
@@ -352,8 +428,10 @@ void ShangriLabModernProcessor::processRoomStage (juce::AudioBuffer<float>& buff
     cfg.farShiftMode      = loadParam (pFarShiftMode) >= 0.5f;
     cfg.soloMask          = soloMask.load (std::memory_order_relaxed);
     cfg.pairSpread        = loadParam (pPairSpread);
+    cfg.roomAttack        = loadParam (pRoomAttack);
     cfg.roomAirTail       = loadParam (pRoomAirTail);
     cfg.roomParallelPunch = parOn && (parRoute == 1);
+    cfg.mainParallelPunch = parOn && (parRoute == 3);
     cfg.roomParallelAmt   = loadParam (pParCompAmt);
 
     cfg.micX    = { loadParam (pMicX[0]), loadParam (pMicX[1]), loadParam (pMicX[2]), loadParam (pMicX[3]) };
@@ -424,7 +502,6 @@ void ShangriLabModernProcessor::processMicroMotion (juce::AudioBuffer<float>& bu
         sR[i] = -side;
     }
 
-    // Vista exacta de numSamples para no procesar el padding de pre-asignacion!
     juce::AudioBuffer<float> sideView (sideMotionScratch.getArrayOfWritePointers(), 2, numSamples);
     microMotionFX.processBuffer (sideView, true, modeIdx, rateHz, depth, 1.0f);
 
@@ -448,10 +525,14 @@ void ShangriLabModernProcessor::processDelayChamberStage (const juce::AudioBuffe
     const float chDec   = loadParam (pChamberDecay);
     const float chPre   = loadParam (pChamberPreDelay);
     const float chWid   = loadParam (pChamberWidth);
+    const bool parOn    = loadParam (pParCompOn) >= 0.5f;
+    const int parRoute  = static_cast<int> (loadParam (pParCompRoute));
+    const float parAmt  = loadParam (pParCompAmt);
 
     acousticEngine.processDelayAndChamber (feedBuffer, outputBuffer, chamberScratch,
                                            enabled, chType, chMix, chDec, chPre, chWid,
-                                           syncOn, hostBpm, extraPreDelayMs);
+                                           syncOn, hostBpm, extraPreDelayMs,
+                                           parOn && (parRoute == 2), parAmt);
 }
 
 void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -461,6 +542,42 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     const int numSamples = buffer.getNumSamples();
     if (numSamples <= 0) return;
 
+    const bool hqMode = loadParam (pHqMode) >= 0.5f;
+    if (hqMode != lastHqMode)
+    {
+        lastHqMode = hqMode;
+        setLatencySamples (hqMode ? consoleChain.getOversampledLatencySamples() : 0);
+        isSleeping = false;
+        silentSamplesCount = 0;
+    }
+
+    // Smart Auto-Sleep detector (-100 dBFS = 1e-5)
+    float maxInAbs = 0.0f;
+    const int scanCh = std::min (2, buffer.getNumChannels());
+    for (int ch = 0; ch < scanCh; ++ch)
+    {
+        const auto* rPtr = buffer.getReadPointer (ch);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float a = std::abs (rPtr[i]);
+            if (a > maxInAbs) maxInAbs = a;
+        }
+    }
+
+    if (maxInAbs > 1.0e-5f || needsFilterRefresh.load (std::memory_order_acquire))
+    {
+        isSleeping = false;
+        silentSamplesCount = 0;
+    }
+
+    if (maxInAbs <= 1.0e-5f && isSleeping)
+    {
+        buffer.clear();
+        outputVuDb.store (-60.0f, std::memory_order_relaxed);
+        consoleChain.clearGr();
+        return;
+    }
+
     if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() >= 2)
         buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
 
@@ -468,13 +585,6 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     smoothedInGain.setTargetValue (targetInGain);
     if (smoothedInGain.isSmoothing() || std::abs (targetInGain - 1.0f) > 1.0e-5f)
         smoothedInGain.applyGain (buffer, numSamples);
-
-    const bool hqMode = loadParam (pHqMode) >= 0.5f;
-    if (hqMode != lastHqMode)
-    {
-        lastHqMode = hqMode;
-        setLatencySamples (hqMode ? consoleChain.getOversampledLatencySamples() : 0);
-    }
 
     double hostBpm = 120.0;
     if (auto* ph = getPlayHead())
@@ -487,7 +597,8 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         }
     }
 
-    updateFiltersAndChain (false);
+    const bool forceRefresh = needsFilterRefresh.exchange (false, std::memory_order_acq_rel);
+    updateFiltersAndChain (forceRefresh);
 
     if (buffer.getNumChannels() >= 2)
     {
@@ -501,9 +612,6 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         if (chamberActive && (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples))
             dryTapBuffer.setSize (2, numSamples, false, false, true);
 
-        // En Modern Stage con STAGE ON, Delay & Chamber se alimenta del tap limpio de 1:CLOSE
-        // (post-EQ/Comp/EP-1 + nivel/distancia/solo de 1:CLOSE, sin barro de los atriles 2/3/4).
-        // En Reverb (100% Wet) o con STAGE OFF, toma el tap directo post-EQ/Comp.
         const bool useCloseMainTap = chamberActive && roomOn && (modeIdx == 1);
 
         if (order == 0 || order == 1)
@@ -580,7 +688,6 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     if (smoothedOutGain.isSmoothing() || std::abs (targetOutGain - 1.0f) > 1.0e-5f)
         smoothedOutGain.applyGain (buffer, numSamples);
 
-    // Master Soft-Ceiling (-0.3 dBFS) + medicion RMS fusionados en 1 sola pasada sobre memoria
     constexpr float softThresh  = 0.89125f;
     constexpr float softCeiling = 0.96605f;
     constexpr float softHead    = softCeiling - softThresh;
@@ -589,6 +696,8 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     const int numCh = std::min (2, buffer.getNumChannels());
     float sumSqL = 0.0f;
     float sumSqR = 0.0f;
+    float maxOutAbs = 0.0f;
+    const bool doMonoCheck = monoCheckAtomic.load (std::memory_order_relaxed);
 
     if (numCh == 2)
     {
@@ -602,9 +711,7 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
             {
                 const float sh = softThresh + softHead * AnalogDspFast::fastTanh ((axL - softThresh) * invSoftHead);
                 xL = (xL >= 0.0f) ? sh : -sh;
-                dataL[i] = xL;
             }
-            sumSqL += xL * xL;
 
             float xR = dataR[i];
             const float axR = std::abs (xR);
@@ -612,8 +719,23 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
             {
                 const float sh = softThresh + softHead * AnalogDspFast::fastTanh ((axR - softThresh) * invSoftHead);
                 xR = (xR >= 0.0f) ? sh : -sh;
-                dataR[i] = xR;
             }
+
+            if (doMonoCheck)
+            {
+                const float mono = 0.5f * (xL + xR);
+                xL = mono;
+                xR = mono;
+            }
+
+            dataL[i] = xL;
+            dataR[i] = xR;
+
+            const float oL = std::abs (xL);
+            const float oR = std::abs (xR);
+            if (oL > maxOutAbs) maxOutAbs = oL;
+            if (oR > maxOutAbs) maxOutAbs = oR;
+            sumSqL += xL * xL;
             sumSqR += xR * xR;
         }
     }
@@ -630,6 +752,7 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
                 xL = (xL >= 0.0f) ? sh : -sh;
                 dataL[i] = xL;
             }
+            if (axL > maxOutAbs) maxOutAbs = axL;
             sumSqL += xL * xL;
         }
     }
@@ -637,6 +760,17 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     const float invN = 1.0f / static_cast<float> (numSamples);
     const float rms = 0.5f * (std::sqrt (sumSqL * invN) + std::sqrt (sumSqR * invN));
     outputVuDb.store (AnalogDspFast::fastGainToDb (rms + 1e-6f), std::memory_order_relaxed);
+
+    if (maxInAbs <= 1.0e-5f && maxOutAbs <= 1.5e-5f)
+    {
+        silentSamplesCount += numSamples;
+        if (silentSamplesCount >= static_cast<int> (currentSampleRate * 1.2))
+            isSleeping = true;
+    }
+    else
+    {
+        silentSamplesCount = 0;
+    }
 }
 
 juce::AudioProcessorEditor* ShangriLabModernProcessor::createEditor()
@@ -666,8 +800,162 @@ void ShangriLabModernProcessor::setStateInformation (const void* data, int sizeI
                 acousticEngine.loadCustomIR (irFile);
         }
 
-        updateFiltersAndChain (true);
+        monoCheckAtomic.store (static_cast<bool> (apvts.state.getProperty ("monoCheck", false)), std::memory_order_relaxed);
+        abInitialized = false;
+        undoManager.clearUndoHistory();
+
+        silentSamplesCount = 0;
+        isSleeping = false;
+        stateRevision.fetch_add (1, std::memory_order_relaxed);
+        needsFilterRefresh.store (true, std::memory_order_release);
     }
+}
+
+void ShangriLabModernProcessor::performUndo()
+{
+    if (undoManager.undo())
+    {
+        silentSamplesCount = 0;
+        isSleeping = false;
+        stateRevision.fetch_add (1, std::memory_order_relaxed);
+        needsFilterRefresh.store (true, std::memory_order_release);
+    }
+}
+
+void ShangriLabModernProcessor::performRedo()
+{
+    if (undoManager.redo())
+    {
+        silentSamplesCount = 0;
+        isSleeping = false;
+        stateRevision.fetch_add (1, std::memory_order_relaxed);
+        needsFilterRefresh.store (true, std::memory_order_release);
+    }
+}
+
+void ShangriLabModernProcessor::selectAbSlot (int slotIdx)
+{
+    const int target = (slotIdx == 1) ? 1 : 0;
+    if (! abInitialized)
+    {
+        abSlots[0] = apvts.copyState();
+        abSlots[1] = apvts.copyState();
+        abInitialized = true;
+    }
+
+    if (target == activeAbSlot)
+        return;
+
+    const auto curScale = apvts.state.getProperty ("uiScale", 1.0);
+    const auto curMono  = apvts.state.getProperty ("monoCheck", false);
+    const auto curLock  = apvts.state.getProperty ("ioLock", false);
+
+    abSlots[static_cast<size_t> (activeAbSlot)] = apvts.copyState();
+    activeAbSlot = target;
+
+    auto nextState = abSlots[static_cast<size_t> (activeAbSlot)].createCopy();
+    if (nextState.isValid())
+    {
+        nextState.setProperty ("uiScale",   curScale, nullptr);
+        nextState.setProperty ("monoCheck", curMono,  nullptr);
+        nextState.setProperty ("ioLock",    curLock,  nullptr);
+        apvts.replaceState (nextState);
+        silentSamplesCount = 0;
+        isSleeping = false;
+        stateRevision.fetch_add (1, std::memory_order_relaxed);
+        needsFilterRefresh.store (true, std::memory_order_release);
+    }
+}
+
+void ShangriLabModernProcessor::copyActiveAbToOther()
+{
+    if (! abInitialized)
+    {
+        abSlots[0] = apvts.copyState();
+        abSlots[1] = apvts.copyState();
+        abInitialized = true;
+    }
+    const int other = 1 - activeAbSlot;
+    abSlots[static_cast<size_t> (other)] = apvts.copyState();
+}
+
+juce::File ShangriLabModernProcessor::getPresetsRootFolder()
+{
+#if JUCE_MAC
+    auto root = juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+                    .getChildFile ("Library/Audio/Presets/Ben Bocaz Audio/Shangri-Lab Moderna");
+#else
+    auto root = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                    .getChildFile ("Ben Bocaz Audio/Shangri-Lab Moderna/Presets");
+#endif
+    return root;
+}
+
+bool ShangriLabModernProcessor::savePresetToFile (const juce::File& file)
+{
+    auto state = apvts.copyState();
+    state.removeProperty ("uiScale", nullptr);
+    state.removeProperty ("monoCheck", nullptr);
+    state.removeProperty ("ioLock", nullptr);
+    state.removeProperty ("currentPreset", nullptr);
+    state.removeProperty ("currentPresetPath", nullptr);
+    state.setProperty ("pluginName", "Shangri-Lab Moderna", nullptr);
+    state.setProperty ("presetFormatVersion", 1, nullptr);
+
+    if (auto xml = state.createXml())
+    {
+        file.getParentDirectory().createDirectory();
+        return xml->writeTo (file);
+    }
+    return false;
+}
+
+bool ShangriLabModernProcessor::loadPresetFromFile (const juce::File& file, bool keepIoGains)
+{
+    if (! file.existsAsFile()) return false;
+    auto xml = juce::XmlDocument::parse (file);
+    if (! xml || ! xml->hasTagName (apvts.state.getType()))
+        return false;
+
+    const float savedIn  = loadParam (pInputGain);
+    const float savedOut = loadParam (pOutputGain);
+    const auto  curScale = apvts.state.getProperty ("uiScale", 1.0);
+    const auto  curMono  = apvts.state.getProperty ("monoCheck", false);
+    const auto  curLock  = apvts.state.getProperty ("ioLock", false);
+    const auto  curSnap  = apvts.state.getProperty ("snapCenter", true);
+
+    auto nextState = juce::ValueTree::fromXml (*xml);
+    nextState.setProperty ("uiScale",   curScale, nullptr);
+    nextState.setProperty ("monoCheck", curMono,  nullptr);
+    nextState.setProperty ("ioLock",    curLock,  nullptr);
+    if (! nextState.hasProperty ("snapCenter"))
+        nextState.setProperty ("snapCenter", curSnap, nullptr);
+    nextState.setProperty ("currentPresetPath", file.getFullPathName(), nullptr);
+
+    undoManager.beginNewTransaction ("Load Preset");
+    apvts.replaceState (nextState);
+
+    if (keepIoGains)
+    {
+        if (auto* pIn = apvts.getParameter ("inputGain"))
+            pIn->setValueNotifyingHost (pIn->convertTo0to1 (savedIn));
+        if (auto* pOut = apvts.getParameter ("outputGain"))
+            pOut->setValueNotifyingHost (pOut->convertTo0to1 (savedOut));
+    }
+
+    const juce::String irPath = apvts.state.getProperty ("customIRPath").toString();
+    if (irPath.isNotEmpty())
+    {
+        const juce::File irFile (irPath);
+        if (irFile.existsAsFile())
+            acousticEngine.loadCustomIR (irFile);
+    }
+
+    silentSamplesCount = 0;
+    isSleeping = false;
+    stateRevision.fetch_add (1, std::memory_order_relaxed);
+    needsFilterRefresh.store (true, std::memory_order_release);
+    return true;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
