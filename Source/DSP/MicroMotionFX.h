@@ -7,7 +7,7 @@
 #include <algorithm>
 
 //==============================================================================
-// MicroMotionFX v2.0 (Pro CPU / RAM + 0ms en modos vocales)
+// MicroMotionFX v2.3 (Pro CPU / RAM + 0ms en modos vocales)
 // - Almacenamiento contiguo L1-friendly + limpieza progresiva en bypass (0 picos)
 // - Fast-path de suavizado (evita recomputar LFO inc por muestra en estado estable)
 // - 0: Vocal Drift    -> Micro-paneo microscopico alrededor del centro (0ms)
@@ -27,7 +27,6 @@ public:
         while (bufSize < needed) bufSize <<= 1;
         mask = bufSize - 1;
 
-        // 4 lineas contiguas (delayL, delayR, lowL, lowR) -> ~16 KB totales @ 48 kHz!
         storage.assign (bufSize * 4, 0.0f);
         clearCursor = storage.size();
 
