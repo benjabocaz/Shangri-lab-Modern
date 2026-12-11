@@ -329,9 +329,6 @@ private:
     std::atomic<float>* pMainStereo = nullptr;
     std::atomic<float>* pMic2DimMode = nullptr;
     std::atomic<float>* pFarShiftMode = nullptr;
-    std::atomic<float>* pMorphGlide = nullptr;
-    std::atomic<float>* pEqAir = nullptr;
-    std::atomic<float>* pEqWeight = nullptr;
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pRoom = nullptr;
     std::atomic<float>* pWalls = nullptr;
@@ -363,7 +360,9 @@ private:
 //==============================================================================
 // ModernMorphBar (Barra VERSE A <-> CHORUS B con degradado celeste -> ambar)
 //==============================================================================
-class ModernMorphBar : public juce::Component, private juce::Timer
+class ModernMorphBar : public juce::Component,
+                       public juce::SettableTooltipClient,
+                       private juce::Timer
 {
 public:
     explicit ModernMorphBar (ShangriLabModernProcessor& proc);
