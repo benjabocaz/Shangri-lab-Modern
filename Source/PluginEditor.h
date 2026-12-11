@@ -275,7 +275,7 @@ private:
     struct VisualSnapshot
     {
         bool roomOn = true, phaseSafe = true, mainStereo = false;
-        bool mic2DimMode = false, farShiftMode = true;
+        bool mic2DimMode = false; int farMode = 1;
         int modeIdx = 1, roomIdx = 0, wallsLive = 1, sourceIdx = 0, monitorIdx = 0;
         std::uint8_t soloMask = 0;
         float pairSpread = 1.0f;
@@ -284,7 +284,7 @@ private:
         bool differsFrom (const VisualSnapshot& o) const noexcept
         {
             if (roomOn != o.roomOn || phaseSafe != o.phaseSafe || mainStereo != o.mainStereo
-                || mic2DimMode != o.mic2DimMode || farShiftMode != o.farShiftMode
+                || mic2DimMode != o.mic2DimMode || farMode != o.farMode
                 || modeIdx != o.modeIdx || roomIdx != o.roomIdx || wallsLive != o.wallsLive
                 || sourceIdx != o.sourceIdx || monitorIdx != o.monitorIdx || soloMask != o.soloMask
                 || std::abs (pairSpread - o.pairSpread) > 0.001f)
@@ -329,6 +329,9 @@ private:
     std::atomic<float>* pMainStereo = nullptr;
     std::atomic<float>* pMic2DimMode = nullptr;
     std::atomic<float>* pFarShiftMode = nullptr;
+    std::atomic<float>* pMorphGlide = nullptr;
+    std::atomic<float>* pEqAir = nullptr;
+    std::atomic<float>* pEqWeight = nullptr;
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pRoom = nullptr;
     std::atomic<float>* pWalls = nullptr;
@@ -355,6 +358,79 @@ private:
     juce::Image stageStaticCache;
     int stageStaticW = 0, stageStaticH = 0;
     bool stageStaticDirty = true;
+};
+
+//==============================================================================
+// ModernMorphBar (Barra VERSE A <-> CHORUS B con degradado celeste -> ambar)
+//==============================================================================
+class ModernMorphBar : public juce::Component, private juce::Timer
+{
+public:
+    explicit ModernMorphBar (ShangriLabModernProcessor& proc);
+
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
+    void mouseDoubleClick (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+
+private:
+    void timerCallback() override;
+    void setFromX (float x);
+
+    ShangriLabModernProcessor& processor;
+    std::unique_ptr<juce::ParameterAttachment> morphAtt;
+    float targetVal = 0.0f;
+    float displayedVal = 0.0f;
+    float lastPaintedVal = -1.0f;
+    bool isDragging = false;
+};
+
+//==============================================================================
+// ModernPulseScope (Visor en vivo GROOVE / PULSE clavado al compas BPM!)
+//==============================================================================
+class ModernPulseScope : public juce::Component, private juce::Timer
+{
+public:
+    explicit ModernPulseScope (ShangriLabModernProcessor& proc);
+    void paint (juce::Graphics& g) override;
+
+private:
+    void timerCallback() override;
+
+    ShangriLabModernProcessor& processor;
+    std::atomic<float>* pPulseOn = nullptr;
+    std::atomic<float>* pPulsePattern = nullptr;
+    std::atomic<float>* pPulseDepth = nullptr;
+    float lastPhase = -1.0f;
+    int lastPat = -1;
+    float lastDepth = -1.0f;
+    bool lastOn = false;
+};
+
+//==============================================================================
+// ModernAirWeightBadge (Capsula dual A:32% | W:45% bajo la 5a perilla del EQ)
+//==============================================================================
+class ModernAirWeightBadge : public juce::Component
+{
+public:
+    void setValues (float airVal, float weightVal)
+    {
+        const int aP = std::clamp (static_cast<int> (std::round (airVal    * 100.0f)), 0, 100);
+        const int wP = std::clamp (static_cast<int> (std::round (weightVal * 100.0f)), 0, 100);
+        if (aP != airPct || wP != weightPct)
+        {
+            airPct = aP;
+            weightPct = wP;
+            repaint();
+        }
+    }
+
+    void paint (juce::Graphics& g) override;
+
+private:
+    int airPct = 0, weightPct = 0;
 };
 
 //==============================================================================
@@ -395,7 +471,9 @@ private:
     void syncUiPrefsFromState();
     void updateSoloButtonsUI();
     void updateSelectedStandButtonsUI (int selIdx);
-    void updateStandModeLabels (bool mic2Dim, bool farShift);
+    void updateStandModeLabels (bool mic2Dim, int farMode);
+    void updateMorphGlideButtonText (int glideIdx);
+    void setActiveAirWeightTab (bool showWeight);
     void updateHqModeButtonText();
     void updateModeVisuals (int modeIdx);
     void updateRightRackLabels (int chamberIdx, bool syncOn);
@@ -415,6 +493,9 @@ private:
     ScaledCanvasRoot canvasRoot;
     ModernVuMeter vuMeter;
     Modern4MicStagePad roomPad;
+    ModernMorphBar morphBar;
+    ModernPulseScope pulseScope;
+    ModernAirWeightBadge airWeightBadge;
 
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pSource = nullptr;
@@ -422,6 +503,9 @@ private:
     std::atomic<float>* pDelaySync = nullptr;
     std::atomic<float>* pMic2DimMode = nullptr;
     std::atomic<float>* pFarShiftMode = nullptr;
+    std::atomic<float>* pMorphGlide = nullptr;
+    std::atomic<float>* pEqAir = nullptr;
+    std::atomic<float>* pEqWeight = nullptr;
     std::array<std::atomic<float>*, 4> pEqSlotOn {};
     std::array<std::atomic<float>*, 4> pEqSlotType {};
 
@@ -441,7 +525,9 @@ private:
     int lastChamberTypeIdx = -1;
     bool lastDelaySyncState = true;
     bool lastMic2DimState = false;
-    bool lastFarShiftState = true;
+    int lastFarModeState = 1;
+    int lastMorphGlideIdx = -1;
+    bool showingWeightKnob = false;
     bool lastHqBtnState = true;
     bool lastCanUndo = false;
     bool lastCanRedo = false;
@@ -469,6 +555,7 @@ private:
     juce::TextButton abABtn    { "A" };
     juce::TextButton abBBtn    { "B" };
     juce::TextButton abCopyBtn { "A>B" };
+    juce::TextButton morphGlideBtn { "1 BAR" };
     ModernMiniIconButton undoBtn { "Undo", ModernMiniIconButton::IconType::Undo };
     ModernMiniIconButton redoBtn { "Redo", ModernMiniIconButton::IconType::Redo };
     juce::ToggleButton monoCheckBtn { "MONO" };
@@ -493,6 +580,8 @@ private:
     juce::ToggleButton roomOnBtn     { "STAGE ON" };
     juce::ToggleButton delaySyncBtn  { "SYNC" };
     juce::ToggleButton chamberOnBtn  { "ON" };
+    juce::ToggleButton pulseOnBtn    { "ON" };
+    juce::ToggleButton pulseStageBtn { "+STAGE" };
     juce::ToggleButton eqOnBtn       { "EQ ON" };
     juce::ToggleButton compOnBtn     { "COMP ON" };
     juce::ToggleButton compScLinkBtn { "SC LINK" };
@@ -507,6 +596,8 @@ private:
     ModernSlotTabButton eqSlotMic2Btn { "2:RM",   juce::Colour (0xff5ce6b8) };
     ModernSlotTabButton eqSlotMic3Btn { "3:SH L", juce::Colour (0xff4cd4ff) };
     ModernSlotTabButton eqSlotMic4Btn { "4:SH R", juce::Colour (0xffdbe8f5) };
+    ModernSlotTabButton airTabBtn     { "AIR",    juce::Colour (0xff48aef7) };
+    ModernSlotTabButton weightTabBtn  { "WGT",    juce::Colour (0xfff2a640) };
     juce::Label         eqSlotInfoLbl;
 
     // Hardware EQ Titanio (HPF + 3 Concentricas de 5 frecuencias + Fresh Air)
@@ -517,14 +608,14 @@ private:
 
     UserComboBox sourceBox;
     juce::ComboBox modeBox, chainBox, motionRouteBox, motionModeBox, monitorBox, roomBox, wallsBox, preampBox, chamberBox;
-    juce::ComboBox eqTypeBox, compBox, parRouteBox;
+    juce::ComboBox eqTypeBox, compBox, parRouteBox, pulsePatternBox;
     juce::Label modeLbl, chainLbl, motionRouteLbl, motionModeLbl, sourceLbl, monitorLbl, roomLbl, wallsLbl, preampLbl, chamberLbl;
-    juce::Label eqTypeLbl, compLbl, parRouteLbl;
+    juce::Label eqTypeLbl, compLbl, parRouteLbl, pulsePatternLbl, pulseDepthLbl;
 
     juce::Slider motionRateSlider, motionDepthSlider, inGainSlider, glueDriveSlider;
     juce::Slider mic1GainSlider, mic2GainSlider, mic3GainSlider, mic4GainSlider;
     juce::Slider pairWidthSlider, stageAttackSlider, airTailSlider;
-    juce::Slider chMixSlider, chDecaySlider, chPreSlider, chWidthSlider;
+    juce::Slider chMixSlider, chDecaySlider, chPreSlider, chWidthSlider, pulseDepthSlider;
     juce::Slider eqAirSlider;
     juce::Slider compThreshSlider, compMixSlider, parAmtSlider, outGainSlider;
 
@@ -539,14 +630,14 @@ private:
     using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
     std::unique_ptr<ButtonAtt> phaseAlignAtt, phaseInvAtt, hqModeAtt, motionOnAtt, roomDeMudAtt, mainStereoAtt, roomOnAtt, delaySyncAtt, chamberOnAtt;
-    std::unique_ptr<ButtonAtt> mic2DimAtt, farShiftAtt;
+    std::unique_ptr<ButtonAtt> mic2DimAtt, pulseOnAtt, pulseStageAtt;
     std::unique_ptr<ButtonAtt> eqOnAtt, compOnAtt, compScLinkAtt, compScFiltAtt, parCompOnAtt;
     std::unique_ptr<ComboAtt>  modeAtt, chainAtt, motionRouteAtt, motionModeAtt, sourceAtt, monitorAtt, roomAtt, wallsAtt, preampAtt, chamberAtt;
-    std::unique_ptr<ComboAtt>  eqTypeAtt, compAtt, parRouteAtt;
+    std::unique_ptr<ComboAtt>  eqTypeAtt, compAtt, parRouteAtt, pulsePatternAtt;
     std::unique_ptr<SliderAtt> motionRateAtt, motionDepthAtt, inGainAtt, glueDriveAtt;
     std::unique_ptr<SliderAtt> mic1GainAtt, mic2GainAtt, mic3GainAtt, mic4GainAtt;
     std::unique_ptr<SliderAtt> pairWidthAtt, stageAttackAtt, airTailAtt;
-    std::unique_ptr<SliderAtt> chMixAtt, chDecayAtt, chPreAtt, chWidthAtt;
+    std::unique_ptr<SliderAtt> chMixAtt, chDecayAtt, chPreAtt, chWidthAtt, pulseDepthAtt;
     std::unique_ptr<SliderAtt> eqAirAtt;
     std::unique_ptr<SliderAtt> compThreshAtt, compMixAtt, parAmtAtt, outGainAtt;
 
