@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-macos-au:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
 
