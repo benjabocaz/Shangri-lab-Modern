@@ -19,7 +19,7 @@ jobs:
         run: cmake --build build --config Release --target ShangriLabModern_AU --parallel
 
       - name: Ad-Hoc Codesign AU
-        run: codesign --force --deep --sign - "build/ShangriLabModern_artefacts/Release/AU/Shangri-Lab Modern.component"
+        run: codesign --force --deep --sign - "build/ShangriLabModern_artefacts/Release/AU/Shangri-Lab Moderna.component"
 
       - name: Upload AU Artifact
         uses: actions/upload-artifact@v6
