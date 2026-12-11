@@ -668,7 +668,7 @@ public:
 
     void setSourceFocus (int sourceIdx) noexcept
     {
-        const int s = std::clamp (sourceIdx, 0, 8);
+        const int s = std::clamp (sourceIdx, 0, 9);
         if (s == lastSourceIdx) return;
         lastSourceIdx = s;
 
@@ -684,6 +684,7 @@ public:
             case 6: cutHz = 320.0f; break; // Bass Amp (sub-safe)
             case 7: cutHz = 170.0f; break; // Line / Direct
             case 8: cutHz = 180.0f; break; // FRFR Cab
+            case 9: cutHz = 190.0f; break; // Translation / Lo-Fi
         }
         inHpf.setHighPass (cutHz, 0.7071f);
     }
@@ -1934,7 +1935,9 @@ private:
 struct ModernRoomConfig
 {
     int modeIdx = 1;       // 0: Reverb (100% Wet), 1: Modern Stage
-    int sourceIdx = 0;     // 0..8 (incluye 7: Line/Direct, 8: FRFR Cab)
+    int sourceIdx = 0;     // 0..9 (7: Line/Direct, 8: FRFR Cab, 9: Translation / Lo-Fi)
+    int monitorModel = 0;  // 0..3 (3: Audiophile Hi-End)
+    int translationModel = 0; // 0..7 (Vinyl, Car, Club PA, Earbuds, Phone, Boombox, Radio, Megaphone)
     int roomIdx = 0;       // 0: Metro / Glass, 1: Modern Dry Booth
     int wallsLive = 1;     // 0: Tight / Controlled, 1: Bright / Open
     bool phaseSafe = true;
@@ -2197,7 +2200,7 @@ public:
         if (cfg.sourceIdx != lastPhaseSrcIdx)
         {
             float pairCut = 130.0f, farCut = 175.0f;
-            switch (std::clamp (cfg.sourceIdx, 0, 8))
+            switch (std::clamp (cfg.sourceIdx, 0, 9))
             {
                 case 0:
                     pairCut = 170.0f; farCut = 230.0f;
@@ -2230,6 +2233,10 @@ public:
                     break;
                 case 8: // FRFR Cab
                     pairCut = 120.0f; farCut = 160.0f;
+                    ambMicVoice.setBypass();
+                    break;
+                case 9: // Translation / Lo-Fi
+                    pairCut = 120.0f; farCut = 165.0f;
                     ambMicVoice.setBypass();
                     break;
             }
@@ -2323,14 +2330,25 @@ public:
         const float critDistM = roomD * (wLive ? 0.25f : 0.42f);
 
         float srcHeightZ = 1.65f, sideErGain = 1.0f, floorErGain = 1.0f, proxMaxDb = 2.2f;
-        switch (std::clamp (cfg.sourceIdx, 0, 8))
+        switch (std::clamp (cfg.sourceIdx, 0, 9))
         {
             case 0: srcHeightZ = 1.80f; sideErGain = 0.86f; floorErGain = 0.76f; proxMaxDb = 2.6f; break;
             case 1: srcHeightZ = 1.15f; sideErGain = 1.20f; floorErGain = 1.22f; proxMaxDb = 1.6f; break;
             case 2: srcHeightZ = 1.45f; sideErGain = 1.15f; floorErGain = 0.92f; proxMaxDb = 1.5f; break;
-            case 3: srcHeightZ = 1.70f; sideErGain = 1.00f; floorErGain = 0.92f; proxMaxDb = 1.8f; break;
-            case 7: srcHeightZ = 1.55f; sideErGain = 1.00f; floorErGain = 0.90f; proxMaxDb = 1.8f; break;
+            case 3:
+                srcHeightZ = (cfg.monitorModel == 3) ? 1.25f : 1.70f;
+                sideErGain = 1.00f; floorErGain = 0.92f; proxMaxDb = 1.8f;
+                break;
+            case 7: srcHeightZ = 0.95f; sideErGain = 1.00f; floorErGain = 0.92f; proxMaxDb = 1.8f; break;
             case 8: srcHeightZ = 0.75f; sideErGain = 1.06f; floorErGain = 1.18f; proxMaxDb = 2.1f; break;
+            case 9:
+            {
+                const int tm = std::clamp (cfg.translationModel, 0, 7);
+                if (tm == 1)      { srcHeightZ = 1.05f; sideErGain = 0.95f; floorErGain = 0.95f; proxMaxDb = 1.6f; } // Car Cabin
+                else if (tm == 2) { srcHeightZ = 1.45f; sideErGain = 1.12f; floorErGain = 1.08f; proxMaxDb = 1.8f; } // Club PA
+                else              { srcHeightZ = 1.00f; sideErGain = 0.94f; floorErGain = 0.96f; proxMaxDb = 1.8f; } // Table devices
+                break;
+            }
             default: srcHeightZ = 0.85f; sideErGain = 1.05f; floorErGain = 1.15f; proxMaxDb = 2.2f; break;
         }
         const float micHeightZ = 1.60f;
@@ -2697,7 +2715,8 @@ public:
         std::array<std::array<StaticTap, 6>, 4> stStandErTap {};
         std::array<float, 4> stG {}, stDirW {}, stAmbW {}, stAirC {}, stLatScale {};
         const float pairSideDirScale = juce::jmap (pairW, 0.0f, 1.5f, 0.50f, 1.25f);
-        const bool isMonoSrcFold = (((srcMode == 0 || srcMode == 7 || srcMode == 8) && ! doMainStereo) || srcMode == 4 || srcMode == 6);
+        const bool isTransMono   = (srcMode == 9) && (cfg.translationModel == 6 || cfg.translationModel == 7 || ! doMainStereo);
+        const bool isMonoSrcFold = (((srcMode == 0 || srcMode == 7 || srcMode == 8) && ! doMainStereo) || srcMode == 4 || srcMode == 6 || isTransMono);
         const bool isMonCrossSrc = (srcMode == 3);
 
         // Curva inteligente FX / WIDE para MicroShift:
