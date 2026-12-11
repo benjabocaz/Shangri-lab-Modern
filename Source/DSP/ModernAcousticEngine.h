@@ -1855,6 +1855,8 @@ private:
         smDelayL = smDelayR = 0.0f;
         dlySmInit = false;
         duckEnv = 0.0f;
+        smPulseGain = 1.0f;
+        freeBeatPos = 0.0;
     }
 
     void stepProgressiveClear (size_t budget) noexcept
@@ -2063,7 +2065,7 @@ public:
         er2DampLpL = er2DampLpR = 0.0f;
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
-        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true; smStagePulseGain = 1.0f;
+        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true; smStagePulseGain = 1.0f; stageFreeBeatPos = 0.0;
         smLowDb = smMidDb = smHighDb = 0.0f;
 
         lastProxDb = -99.0f;
@@ -3583,7 +3585,7 @@ private:
         er2DampLpL = er2DampLpR = 0.0f;
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
-        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true; smStagePulseGain = 1.0f;
+        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true; smStagePulseGain = 1.0f; stageFreeBeatPos = 0.0;
     }
 
     void stepRoomProgressiveClear (size_t budget) noexcept
@@ -3629,6 +3631,9 @@ private:
     float atkFastEnv = 0.0f, atkSlowEnv = 0.0f;
     float atkFadePos = 1.0f, atkSmGain = 1.0f;
     bool  atkArmed   = true;
+    float  stagePulseSmoothCoeff = 0.012f;
+    float  smStagePulseGain      = 1.0f;
+    double stageFreeBeatPos      = 0.0;
 
     float smLowDb = 0.0f, smMidDb = 0.0f, smHighDb = 0.0f;
     float smSumNorm = 1.0f;
@@ -3641,7 +3646,7 @@ private:
     float lastRoomProfileAir = -1.0f;
     int lastPhaseSrcIdx = -1;
     bool lastMic2DimMode = false;
-    bool lastFarMode = 1;
+    int lastFarMode = 1;
     bool lastPhaseSafeState = true;
     bool lastDeMudState = false;
 
