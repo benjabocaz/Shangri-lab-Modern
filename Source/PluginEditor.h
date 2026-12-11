@@ -25,6 +25,8 @@ struct SharedModernAssets
     const juce::Image& getLineDirectImage();
     const juce::Image& getFrfrGuitarImage();
     const juce::Image& getFrfrBassImage();
+    const juce::Image& getAudiophileImage();
+    const juce::Image& getTranslationImage (int idx);
 
     std::array<juce::Image, 3> micImgs;    // 0: Main Mono, 1: Main X-Y, 2: Stereo Pair
     std::array<juce::Image, 2> farMicImgs; // 0: Far L, 1: Far R
@@ -35,10 +37,12 @@ private:
 
     std::array<int, 2> roomResIdx   { -1, -1 };
     std::array<int, 7> sourceResIdx { -1, -1, -1, -1, -1, -1, -1 };
-    int lineDirectResIdx = -1, frfrGuitarResIdx = -1, frfrBassResIdx = -1;
+    std::array<int, 8> translationResIdx { -1, -1, -1, -1, -1, -1, -1, -1 };
+    int lineDirectResIdx = -1, frfrGuitarResIdx = -1, frfrBassResIdx = -1, audiophileResIdx = -1;
 
     std::array<juce::Image, 7> sourceImgs;
-    juce::Image lineDirectImg, frfrGuitarImg, frfrBassImg;
+    std::array<juce::Image, 8> translationImgs;
+    juce::Image lineDirectImg, frfrGuitarImg, frfrBassImg, audiophileImg;
     std::map<int, juce::Image> knobCapCache;
 
     juce::Image vuFaceOut, vuFaceGr;
@@ -276,7 +280,7 @@ private:
     {
         bool roomOn = true, phaseSafe = true, mainStereo = false;
         bool mic2DimMode = false; int farMode = 1;
-        int modeIdx = 1, roomIdx = 0, wallsLive = 1, sourceIdx = 0, monitorIdx = 0;
+        int modeIdx = 1, roomIdx = 0, wallsLive = 1, sourceIdx = 0, monitorIdx = 0, transIdx = 0;
         std::uint8_t soloMask = 0;
         float pairSpread = 1.0f;
         std::array<float, 4> x {}, y {}, g {};
@@ -286,7 +290,7 @@ private:
             if (roomOn != o.roomOn || phaseSafe != o.phaseSafe || mainStereo != o.mainStereo
                 || mic2DimMode != o.mic2DimMode || farMode != o.farMode
                 || modeIdx != o.modeIdx || roomIdx != o.roomIdx || wallsLive != o.wallsLive
-                || sourceIdx != o.sourceIdx || monitorIdx != o.monitorIdx || soloMask != o.soloMask
+                || sourceIdx != o.sourceIdx || monitorIdx != o.monitorIdx || transIdx != o.transIdx || soloMask != o.soloMask
                 || std::abs (pairSpread - o.pairSpread) > 0.001f)
                 return true;
 
@@ -316,6 +320,7 @@ private:
     juce::Rectangle<float> getStandTagRect (int idx, juce::Rectangle<float> area) const;
     int findTargetStand (juce::Point<float> pt, juce::Rectangle<float> area, float& outMinDist, bool preferSelected) const;
     void updateStandFromBasePoint (int idx, juce::Point<float> targetBase, juce::Rectangle<float> area);
+    void drawWalnutStudioTable (juce::Graphics& g, float cx, float floorY, float frontW, float legH, float areaH, float alpha) const;
     void drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, int monitorIdx, bool mainStereo, float scale, float alpha) const;
     void drawTipsOverlay (juce::Graphics& g, juce::Rectangle<float> area, int sourceIdx) const;
     void rebuildStageStaticCache (int w, int h);
@@ -334,6 +339,7 @@ private:
     std::atomic<float>* pWalls = nullptr;
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pMonitorType = nullptr;
+    std::atomic<float>* pTranslationModel = nullptr;
     std::atomic<float>* pPairSpread = nullptr;
     std::array<std::atomic<float>*, 4> pMicX {}, pMicY {}, pMicGain {};
 
@@ -521,6 +527,7 @@ private:
     int lastModeIdx = -1;
     int lastEqModelIdx = -1;
     int lastSourceForMonIdx = -1;
+    int lastMonitorComboMode = -1;
     int lastChamberTypeIdx = -1;
     bool lastDelaySyncState = true;
     bool lastMic2DimState = false;
