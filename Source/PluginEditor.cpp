@@ -242,6 +242,24 @@ SharedModernAssets::SharedModernAssets()
             roomResIdx[0] = i;
         else if (resName.containsIgnoreCase ("room_booth") || resName.containsIgnoreCase ("booth"))
             roomResIdx[1] = i;
+        else if (resName.containsIgnoreCase ("audiophile_hiend"))
+            audiophileResIdx = i;
+        else if (resName.containsIgnoreCase ("vinyl_turntable"))
+            translationResIdx[0] = i;
+        else if (resName.containsIgnoreCase ("car_cabin"))
+            translationResIdx[1] = i;
+        else if (resName.containsIgnoreCase ("club_pa"))
+            translationResIdx[2] = i;
+        else if (resName.containsIgnoreCase ("earbuds_binaural"))
+            translationResIdx[3] = i;
+        else if (resName.containsIgnoreCase ("smartphone_dock"))
+            translationResIdx[4] = i;
+        else if (resName.containsIgnoreCase ("boombox_bt"))
+            translationResIdx[5] = i;
+        else if (resName.containsIgnoreCase ("vintage_radio"))
+            translationResIdx[6] = i;
+        else if (resName.containsIgnoreCase ("megaphone_stand"))
+            translationResIdx[7] = i;
         else if (resName.containsIgnoreCase ("frfr_guitar"))
             frfrGuitarResIdx = i;
         else if (resName.containsIgnoreCase ("frfr_bass"))
@@ -351,6 +369,35 @@ const juce::Image& SharedModernAssets::getFrfrBassImage()
         }
     }
     return frfrBassImg;
+}
+
+const juce::Image& SharedModernAssets::getAudiophileImage()
+{
+    if (! audiophileImg.isValid() && audiophileResIdx >= 0)
+    {
+        if (auto img = loadBinaryResourceImage (audiophileResIdx); img.isValid())
+        {
+            auto s = fitImageToMax (img, 640, 640);
+            prepareSmartSourceCutout (s);
+            audiophileImg = s;
+        }
+    }
+    return audiophileImg;
+}
+
+const juce::Image& SharedModernAssets::getTranslationImage (int idx)
+{
+    const auto u = static_cast<size_t> (std::clamp (idx, 0, 7));
+    if (! translationImgs[u].isValid() && translationResIdx[u] >= 0)
+    {
+        if (auto img = loadBinaryResourceImage (translationResIdx[u]); img.isValid())
+        {
+            auto s = fitImageToMax (img, 640, 640);
+            prepareSmartSourceCutout (s);
+            translationImgs[u] = s;
+        }
+    }
+    return translationImgs[u];
 }
 
 const juce::Image& SharedModernAssets::getOrCreateKnobCapCache (int diameterPx)
@@ -1830,7 +1877,8 @@ Modern4MicStagePad::Modern4MicStagePad (ShangriLabModernProcessor& proc)
     pRoom         = apvts.getRawParameterValue ("room");
     pWalls        = apvts.getRawParameterValue ("walls");
     pSource       = apvts.getRawParameterValue ("source");
-    pMonitorType  = apvts.getRawParameterValue ("monitorType");
+    pMonitorType      = apvts.getRawParameterValue ("monitorType");
+    pTranslationModel = apvts.getRawParameterValue ("translationModel");
     pPairSpread   = apvts.getRawParameterValue ("pairSpread");
 
     for (size_t i = 0; i < 4; ++i)
@@ -1904,6 +1952,7 @@ Modern4MicStagePad::VisualSnapshot Modern4MicStagePad::captureSnapshot() const
     s.wallsLive    = static_cast<int> (loadP (pWalls));
     s.sourceIdx    = static_cast<int> (loadP (pSource));
     s.monitorIdx   = static_cast<int> (loadP (pMonitorType));
+    s.transIdx     = static_cast<int> (loadP (pTranslationModel));
     s.soloMask     = processor.getSoloMask();
     s.pairSpread   = loadP (pPairSpread);
 
@@ -2064,6 +2113,104 @@ int Modern4MicStagePad::findTargetStand (juce::Point<float> pt, juce::Rectangle<
     return best;
 }
 
+void Modern4MicStagePad::drawWalnutStudioTable (juce::Graphics& g, float cx, float floorY,
+                                                float frontW, float legH, float areaH, float alpha) const
+{
+    // Mesita de estudio en madera nogal con patas negras mate — perspectiva exacta con ModernRoomGeometry
+    const float backW   = frontW * 0.84f;
+    const float depthY  = std::clamp (areaH * 0.028f, 7.0f, 15.0f);
+    const float lipH    = std::clamp (areaH * 0.014f, 3.8f, 7.2f);
+    const float topMidY = floorY - legH;
+    const float yBack   = topMidY - depthY * 0.50f;
+    const float yFront  = topMidY + depthY * 0.50f;
+
+    const float rearFloorY  = floorY - depthY * 0.30f;
+    const float frontFloorY = floorY + depthY * 0.32f;
+
+    // 1. Sombra suave proyectada en el piso bajo la mesita
+    g.setColour (juce::Colours::black.withAlpha (0.36f * alpha));
+    g.fillEllipse (cx - frontW * 0.52f, floorY - depthY * 0.38f, frontW * 1.04f, depthY * 1.25f);
+
+    // 2. Patas traseras de acero negro mate (mas oscuras y remetidas al 86% del borde trasero)
+    const float rearLegW = std::clamp (frontW * 0.024f, 2.2f, 4.2f);
+    const float rearOffX = backW * 0.43f;
+    auto drawLeg = [&] (float lx, float yTop, float yBot, float lw, bool isFront)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.45f * alpha));
+        g.fillEllipse (lx - lw * 1.15f, yBot - 1.5f, lw * 2.3f, 3.4f);
+
+        juce::ColourGradient legGrad (
+            (isFront ? juce::Colour (0xff2b3038) : juce::Colour (0xff191c22)).withAlpha (alpha),
+            lx - lw * 0.5f, yTop,
+            (isFront ? juce::Colour (0xff111317) : juce::Colour (0xff0b0d10)).withAlpha (alpha),
+            lx + lw * 0.5f, yTop, false);
+        g.setGradientFill (legGrad);
+        g.fillRoundedRectangle (lx - lw * 0.5f, yTop, lw, std::max (2.0f, yBot - yTop), 0.9f);
+
+        if (isFront)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.14f * alpha));
+            g.drawLine (lx - lw * 0.25f, yTop + 1.0f, lx - lw * 0.25f, yBot - 1.5f, 0.7f);
+        }
+    };
+
+    drawLeg (cx - rearOffX, yFront + lipH * 0.5f, rearFloorY, rearLegW, false);
+    drawLeg (cx + rearOffX, yFront + lipH * 0.5f, rearFloorY, rearLegW, false);
+
+    // 3. Traviesa estructural oscura bajo el tablero (marco negro mate)
+    const float apronH = std::clamp (lipH * 0.65f, 2.2f, 4.5f);
+    g.setColour (juce::Colour (0xff12151a).withAlpha (0.94f * alpha));
+    g.fillRect (cx - frontW * 0.44f, yFront + lipH - 0.5f, frontW * 0.88f, apronH);
+
+    // 4. Patas delanteras de acero negro mate (88% del borde frontal)
+    const float frontLegW = std::clamp (frontW * 0.028f, 2.6f, 4.8f);
+    const float frontOffX = frontW * 0.44f;
+    drawLeg (cx - frontOffX, yFront + lipH * 0.6f, frontFloorY, frontLegW, true);
+    drawLeg (cx + frontOffX, yFront + lipH * 0.6f, frontFloorY, frontLegW, true);
+
+    // 5. Tablero trapezoidal en perspectiva — Madera Nogal con veta sutil
+    juce::Path topSurface;
+    topSurface.startNewSubPath (cx - backW  * 0.5f, yBack);
+    topSurface.lineTo          (cx + backW  * 0.5f, yBack);
+    topSurface.lineTo          (cx + frontW * 0.5f, yFront);
+    topSurface.lineTo          (cx - frontW * 0.5f, yFront);
+    topSurface.closeSubPath();
+
+    juce::ColourGradient walnutTop (juce::Colour (0xff4d301d).withAlpha (alpha), cx, yBack,
+                                    juce::Colour (0xff784e31).withAlpha (alpha), cx, yFront, false);
+    walnutTop.addColour (0.55, juce::Colour (0xff664026).withAlpha (alpha));
+    g.setGradientFill (walnutTop);
+    g.fillPath (topSurface);
+
+    // Micro-vetas longitudinales de nogal recortadas al trapecio
+    g.saveState();
+    g.reduceClipRegion (topSurface);
+    for (int k = 1; k <= 4; ++k)
+    {
+        const float frac = static_cast<float> (k) / 5.0f;
+        const float gy = yBack + depthY * frac;
+        g.setColour (((k & 1) == 0 ? juce::Colour (0xff2c190d) : juce::Colour (0xff9c6c46)).withAlpha (0.20f * alpha));
+        g.drawHorizontalLine (static_cast<int> (std::round (gy)), cx - frontW * 0.5f, cx + frontW * 0.5f);
+    }
+    g.restoreState();
+
+    // Borde superior trasero y laterales sutiles
+    g.setColour (juce::Colour (0xff2b180c).withAlpha (0.72f * alpha));
+    g.strokePath (topSurface, juce::PathStrokeType (0.85f));
+
+    // 6. Canto frontal biselado en nogal oscuro + linea de brillo especular
+    juce::Rectangle<float> frontLip (cx - frontW * 0.5f, yFront, frontW, lipH);
+    juce::ColourGradient walnutLip (juce::Colour (0xff5c3a22).withAlpha (alpha), frontLip.getX(), frontLip.getY(),
+                                    juce::Colour (0xff2f1b0e).withAlpha (alpha), frontLip.getX(), frontLip.getBottom(), false);
+    g.setGradientFill (walnutLip);
+    g.fillRoundedRectangle (frontLip, 1.2f);
+
+    g.setColour (juce::Colour (0xffb8875a).withAlpha (0.45f * alpha));
+    g.drawLine (frontLip.getX() + 1.0f, frontLip.getY() + 0.5f, frontLip.getRight() - 1.0f, frontLip.getY() + 0.5f, 0.9f);
+    g.setColour (juce::Colours::black.withAlpha (0.55f * alpha));
+    g.drawLine (frontLip.getX(), frontLip.getBottom(), frontLip.getRight(), frontLip.getBottom(), 0.9f);
+}
+
 void Modern4MicStagePad::drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, int monitorIdx, bool mainStereo, float scale, float alpha) const
 {
     auto drawCabinet = [&] (float x, float y, float w, float h, juce::Colour tolex, juce::Colour grille, int speakers)
@@ -2139,20 +2286,21 @@ void Modern4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
     g.setColour (juce::Colour (0xff48aef7));
     g.drawRoundedRectangle (card, 6.0f, 1.3f);
 
-    static const std::array<juce::String, 9> titles {
+    static const std::array<juce::String, 10> titles {
         "MODERN TIPS: POP VOCALS",
         "MODERN TIPS: MODERN DRUMS",
         "MODERN TIPS: GUITAR / PIANO / SYNTH",
-        "MODERN TIPS: HI-FI MONITORS",
+        "MODERN TIPS: MONITORS & AUDIOPHILE",
         "MODERN TIPS: GUITAR MONO",
         "MODERN TIPS: GUITAR STEREO",
         "MODERN TIPS: MODERN BASS",
         "MODERN TIPS: LINE / DIRECT (NAM & SYNTH)",
-        "MODERN TIPS: FRFR CAB (MODELERS)"
+        "MODERN TIPS: FRFR CAB (MODELERS)",
+        "MODERN TIPS: TRANSLATION / LO-FI"
     };
 
-    static const std::array<juce::String, 9> bodies {
-        "1. MicroShift v2: [M] ON + push FX / WIDE > 1.00 to carve Mid for crystal MONO!\n"
+    static const std::array<juce::String, 10> bodies {
+        "1. MicroShift v3: [M] ON + push FX / WIDE > 1.00 to carve Mid for crystal MONO!\n"
         "2. Per-Mic EQ: Sculpt 3:SH L / 4:SH R (or 2:DIM) independently from Lead Vocal.\n"
         "3. STAGE ATTACK: Raise to let consonants punch clean before room/FX blooms.",
 
@@ -2164,9 +2312,9 @@ void Modern4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
         "2. Micro-Motion: 'Wide Micro-Pan' adds silky stereo width & glide.\n"
         "3. Delay SYNC: Lock 1/8D or 1/4 to Logic BPM with auto-ducking.",
 
-        "1. Studio Re-Mic: Turn [D] & [M] OFF to capture Metro / Glass room walls.\n"
-        "2. Wet Motion: Try MICRO-MOTION on 'Wet Only' to animate room air only.\n"
-        "3. Glue: Blend Modern VCA (SSL Bus) with Modern Mastering EQ.",
+        "1. Audiophile Hi-End: Select 4th Monitor for B&W Diamond-style reference check.\n"
+        "2. Phase Safe: Keeps 0ms mono-safe; turn OFF for speaker triangle ITD crossfeed.\n"
+        "3. Studio Re-Mic: Turn [D] & [M] OFF to capture Metro / Glass room walls.",
 
         "1. DI / Raw Amp: Use EP-1 Glue + Low Rec + 1:CLOSE centered.\n"
         "2. Asymmetric Doubler: Unlink 3+4 in [M] MicroShift + EQ L vs R differently!\n"
@@ -2184,12 +2332,16 @@ void Modern4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
         "2. Mono or Stereo: Toggle CLOSE STEREO to match your synth or pedalboard.\n"
         "3. Pure Width: Use 2 [D] Dim D + 3+4 [M] MicroShift with per-mic EQ!",
 
-        "1. Real Stage FRFR: Choose FRFR Guitar 12\", Bass 15\" or Studio Flat.\n"
+        "1. Real Stage FRFR: Choose Guitar 12\", Bass 15\", Studio Flat or Studio Wide.\n"
         "2. Stereo FRFR Rig: Turn CLOSE STEREO ON for dual FRFR cabinets!\n"
-        "3. Off-Axis Smooth: Drag 1:CLOSE sideways to soften digital fizz."
+        "3. Off-Axis Smooth: Drag 1:CLOSE sideways to soften digital fizz.",
+
+        "1. Vinyl Stereo/Mono: CLOSE STEREO toggles LP 33 1/3 vs 45 RPM; GLUE adds subtle crackle.\n"
+        "2. Car / Club / Phone / Earbuds: Instant mix translation checks (mono-safe in PHASE SAFE).\n"
+        "3. Real Acoustics: Turn PHASE SAFE OFF for Car cabin ER, Club walls & Megaphone horn!"
     };
 
-    const size_t idx = static_cast<size_t> (std::clamp (sourceIdx, 0, 8));
+    const size_t idx = static_cast<size_t> (std::clamp (sourceIdx, 0, 9));
     auto inner = card.reduced (9.0f, 7.0f);
 
     g.setColour (juce::Colour (0xff7fd4ff));
@@ -2219,8 +2371,9 @@ void Modern4MicStagePad::rebuildStageStaticCache (int w, int h)
     const int modeIdx       = static_cast<int> (loadP (pMode));
     const int roomIdx       = std::clamp (static_cast<int> (loadP (pRoom)), 0, 1);
     const int wallsLive     = static_cast<int> (loadP (pWalls));
-    const int sourceIdx     = std::clamp (static_cast<int> (loadP (pSource)), 0, 8);
-    const int monitorIdx    = static_cast<int> (loadP (pMonitorType));
+    const int sourceIdx     = std::clamp (static_cast<int> (loadP (pSource)), 0, 9);
+    const int monitorIdx    = std::clamp (static_cast<int> (loadP (pMonitorType)), 0, 3);
+    const int transIdx      = std::clamp (static_cast<int> (loadP (pTranslationModel)), 0, 7);
     const bool phaseOk      = loadP (pPhaseAlign) >= 0.5f;
     const bool mainStereo   = loadP (pMainStereo) >= 0.5f;
     const bool mic2DimMode  = loadP (pMic2DimMode) >= 0.5f;
@@ -2259,7 +2412,44 @@ void Modern4MicStagePad::rebuildStageStaticCache (int w, int h)
     const float srcFloorY = area.getY() + area.getHeight() * floorRatio;
     const float roomScale = 0.66f;
 
-    if (sourceIdx < 7)
+    const float tableFloorY = area.getY() + area.getHeight() * 0.625f;
+
+    if (sourceIdx == 3 && monitorIdx == 3) // Monitors -> Audiophile Hi-End (directo en piso!)
+    {
+        const auto& audImg = assets->getAudiophileImage();
+        if (audImg.isValid())
+        {
+            const float drawH  = area.getHeight() * 0.255f;
+            const float aspect = static_cast<float> (audImg.getWidth()) / std::max (1.0f, static_cast<float> (audImg.getHeight()));
+            const float drawW  = std::min (drawH * aspect, area.getWidth() * 0.34f);
+            const float finalH = drawW / std::max (0.1f, aspect);
+
+            const float shadowW = std::clamp (drawW * 0.92f, 36.0f, 128.0f);
+            const float shadowH = std::clamp (shadowW * 0.11f, 4.5f, 9.5f);
+            g.setColour (juce::Colours::black.withAlpha (0.40f * stageAlpha));
+            g.fillEllipse (srcFloorX - shadowW * 0.5f, tableFloorY - shadowH * 0.45f, shadowW, shadowH);
+
+            juce::Rectangle<float> dest (srcFloorX - drawW * 0.5f, tableFloorY - finalH, drawW, finalH);
+            g.setOpacity (stageAlpha);
+            g.drawImage (audImg, dest, juce::RectanglePlacement::stretchToFit);
+            g.setOpacity (1.0f);
+        }
+        else
+        {
+            const auto& fallbackImg = assets->getSourceImage (3);
+            if (fallbackImg.isValid())
+            {
+                const float drawH  = area.getHeight() * 0.31f * roomScale;
+                const float aspect = static_cast<float> (fallbackImg.getWidth()) / std::max (1.0f, static_cast<float> (fallbackImg.getHeight()));
+                const float drawW  = drawH * aspect;
+                g.setOpacity (stageAlpha);
+                g.drawImage (fallbackImg, juce::Rectangle<float> (srcFloorX - drawW * 0.5f, srcFloorY - drawH + drawH * 0.05f, drawW, drawH),
+                             juce::RectanglePlacement::stretchToFit);
+                g.setOpacity (1.0f);
+            }
+        }
+    }
+    else if (sourceIdx < 7)
     {
         const auto sIdx = static_cast<size_t> (sourceIdx);
         const auto& srcImg = assets->getSourceImage (sourceIdx);
@@ -2290,25 +2480,35 @@ void Modern4MicStagePad::rebuildStageStaticCache (int w, int h)
             drawAmpFallback (g, srcFloorX, srcFloorY + 4.0f, sourceIdx, monitorIdx, mainStereo, roomScale, stageAlpha);
         }
     }
-    else if (sourceIdx == 7) // Line / Direct
+    else if (sourceIdx == 7) // Line / Direct sobre mesita de nogal!
     {
-        const float deckY   = area.getY() + area.getHeight() * 0.614f;
+        const float legH    = area.getHeight() * 0.108f;
+        const float topY    = tableFloorY - legH;
         const auto& lineImg = assets->getLineDirectImage();
+        const float drawH   = area.getHeight() * 0.070f;
+        const float aspect  = lineImg.isValid()
+            ? (static_cast<float> (lineImg.getWidth()) / std::max (1.0f, static_cast<float> (lineImg.getHeight())))
+            : 1.333f;
+        const float drawW     = std::min (drawH * aspect, area.getWidth() * 0.22f);
+        const float finalH    = drawW / std::max (0.1f, aspect);
+        const float tblFrontW = std::clamp (drawW * 1.28f + area.getWidth() * 0.032f,
+                                            area.getWidth() * 0.115f, area.getWidth() * 0.34f);
+
+        drawWalnutStudioTable (g, srcFloorX, tableFloorY, tblFrontW, legH, area.getHeight(), stageAlpha);
+
+        g.setColour (juce::Colours::black.withAlpha (0.44f * stageAlpha));
+        g.fillEllipse (srcFloorX - drawW * 0.50f, topY - 2.2f, drawW, 4.4f);
+
         if (lineImg.isValid())
         {
-            const float drawH  = area.getHeight() * 0.064f * roomScale;
-            const float aspect = static_cast<float> (lineImg.getWidth()) / std::max (1.0f, static_cast<float> (lineImg.getHeight()));
-            const float drawW  = drawH * aspect;
-            g.setColour (juce::Colours::black.withAlpha (0.42f * stageAlpha));
-            g.fillEllipse (srcFloorX - drawW * 0.50f, deckY - 3.2f, drawW, 5.2f);
             g.setOpacity (stageAlpha);
-            g.drawImage (lineImg, juce::Rectangle<float> (srcFloorX - drawW * 0.5f, deckY - drawH, drawW, drawH),
+            g.drawImage (lineImg, juce::Rectangle<float> (srcFloorX - drawW * 0.5f, topY - finalH + 1.0f, drawW, finalH),
                          juce::RectanglePlacement::stretchToFit);
             g.setOpacity (1.0f);
         }
         else
         {
-            drawAmpFallback (g, srcFloorX, deckY, 7, monitorIdx, mainStereo, roomScale * 0.55f, stageAlpha);
+            drawAmpFallback (g, srcFloorX, topY + 1.0f, 7, monitorIdx, mainStereo, roomScale * 0.58f, stageAlpha);
         }
     }
     else if (sourceIdx == 8) // FRFR Cab
@@ -2350,19 +2550,101 @@ void Modern4MicStagePad::rebuildStageStaticCache (int w, int h)
             drawAmpFallback (g, srcFloorX, deckY, 8, monitorIdx, mainStereo, roomScale * 0.85f, stageAlpha);
         }
     }
+    else if (sourceIdx == 9) // Translation / Lo-Fi (Car & Club PA en piso; resto sobre mesita nogal!)
+    {
+        const auto tIdx = static_cast<size_t> (transIdx);
+        const auto& trImg = assets->getTranslationImage (transIdx);
 
-    static const std::array<juce::String, 9> srcLabels {
+        // Proporciones verificadas contra trapezoide ModernRoomGeometry (Normal 628x322 & Expandido 1184x530)
+        static constexpr std::array<bool, 8>  usesTable    { true,   false,  false,  true,   true,   true,   true,   true   };
+        static constexpr std::array<float, 8> objHeightRat { 0.145f, 0.250f, 0.275f, 0.185f, 0.165f, 0.132f, 0.152f, 0.188f };
+        static constexpr std::array<float, 8> tableHeightR { 0.095f, 0.000f, 0.000f, 0.108f, 0.108f, 0.108f, 0.108f, 0.108f };
+        static constexpr std::array<float, 8> fallbackAsp  { 2.689f, 1.893f, 0.973f, 0.475f, 0.436f, 1.689f, 1.219f, 0.464f };
+
+        const float aspect = trImg.isValid()
+            ? (static_cast<float> (trImg.getWidth()) / std::max (1.0f, static_cast<float> (trImg.getHeight())))
+            : fallbackAsp[tIdx];
+
+        float drawH = area.getHeight() * objHeightRat[tIdx];
+        float drawW = drawH * aspect;
+        const float maxObjW = area.getWidth() * 0.34f;
+        if (drawW > maxObjW)
+        {
+            drawW = maxObjW;
+            drawH = drawW / std::max (0.1f, aspect);
+        }
+
+        float supportY = tableFloorY;
+        if (usesTable[tIdx])
+        {
+            const float legH = area.getHeight() * tableHeightR[tIdx];
+            const float tblFrontW = std::clamp (drawW * 1.28f + area.getWidth() * 0.032f,
+                                                area.getWidth() * 0.115f,
+                                                area.getWidth() * 0.360f);
+            drawWalnutStudioTable (g, srcFloorX, tableFloorY, tblFrontW, legH, area.getHeight(), stageAlpha);
+            supportY = tableFloorY - legH + 1.5f;
+
+            g.setColour (juce::Colours::black.withAlpha (0.42f * stageAlpha));
+            const float csW = std::clamp (drawW * 0.88f, 18.0f, tblFrontW * 0.82f);
+            g.fillEllipse (srcFloorX - csW * 0.5f, supportY - 2.6f, csW, 4.8f);
+        }
+        else
+        {
+            const float shW = std::clamp (drawW * 0.94f, 44.0f, area.getWidth() * 0.36f);
+            const float shH = std::clamp (shW * 0.095f, 5.0f, 12.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.42f * stageAlpha));
+            g.fillEllipse (srcFloorX - shW * 0.5f, supportY - shH * 0.45f, shW, shH);
+        }
+
+        if (trImg.isValid())
+        {
+            g.setOpacity (stageAlpha);
+            g.drawImage (trImg, juce::Rectangle<float> (srcFloorX - drawW * 0.5f, supportY - drawH, drawW, drawH),
+                         juce::RectanglePlacement::stretchToFit);
+            g.setOpacity (1.0f);
+        }
+        else
+        {
+            g.setColour (juce::Colour (0xff1c222b).withAlpha (stageAlpha));
+            g.fillRoundedRectangle (srcFloorX - drawW * 0.5f, supportY - drawH, drawW, drawH, 4.0f);
+            g.setColour (juce::Colour (0xff56b8f5).withAlpha (0.85f * stageAlpha));
+            g.drawRoundedRectangle (srcFloorX - drawW * 0.5f, supportY - drawH, drawW, drawH, 4.0f, 1.2f);
+        }
+    }
+
+    static const std::array<juce::String, 10> srcLabels {
         "SOURCE: VOCALS", "SOURCE: DRUMS", "GUITAR / PIANO / SYNTH", "HI-FI MONITORS",
         "GUITAR CAB (MONO)", "GUITAR CAB (STEREO)", "BASS AMP (LOW END)",
-        "LINE / DIRECT", "FRFR CAB"
+        "LINE / DIRECT", "FRFR CAB", "TRANSLATION / LO-FI"
     };
     juce::String srcLbl = srcLabels[static_cast<size_t> (sourceIdx)];
     if (sourceIdx == 3)
-        srcLbl = (monitorIdx == 0 ? "MONITORS: HI-FI REF" : (monitorIdx == 1 ? "MONITORS: NS-10" : "MONITORS: CLUB SUB"));
+    {
+        static const std::array<juce::String, 4> monNames {
+            "MONITORS: HI-FI REF", "MONITORS: NS-10", "MONITORS: CLUB SUB", "MONITORS: AUDIOPHILE"
+        };
+        srcLbl = monNames[static_cast<size_t> (monitorIdx)];
+    }
     else if (sourceIdx == 7)
         srcLbl = mainStereo ? "LINE / DIRECT (ST)" : "LINE / DIRECT (MONO)";
     else if (sourceIdx == 8)
-        srcLbl = (monitorIdx == 0 ? "FRFR: GUITAR 12\"" : (monitorIdx == 1 ? "FRFR: BASS 15\"" : "FRFR: STUDIO FLAT"));
+    {
+        static const std::array<juce::String, 4> frfrNames {
+            "FRFR: GUITAR 12\"", "FRFR: BASS 15\"", "FRFR: STUDIO FLAT", "FRFR: STUDIO WIDE"
+        };
+        srcLbl = frfrNames[static_cast<size_t> (monitorIdx)];
+    }
+    else if (sourceIdx == 9)
+    {
+        static const std::array<juce::String, 8> trNames {
+            "VINYL 33 RPM (ST)", "CAR CABIN (SUV)", "CLUB PA (STACKS)", "EARBUDS (IN-EAR)",
+            "SMARTPHONE (ST)", "BOOMBOX (BT)", "VINTAGE RADIO AM", "MEGAPHONE HORN"
+        };
+        if (transIdx == 0)      srcLbl = mainStereo ? "VINYL 33 RPM (ST)" : "VINYL 45 RPM (MONO)";
+        else if (transIdx == 4) srcLbl = mainStereo ? "SMARTPHONE (ST)"   : "SMARTPHONE (MONO)";
+        else if (transIdx == 5) srcLbl = mainStereo ? "BOOMBOX BT (ST)"   : "BOOMBOX BT (MONO)";
+        else                    srcLbl = trNames[static_cast<size_t> (transIdx)];
+    }
 
     if (linkFarMics && roomIsOn)
     {
@@ -2626,7 +2908,7 @@ void Modern4MicStagePad::paint (juce::Graphics& g)
     if (showTipsOverlay)
     {
         auto area = getLocalBounds().toFloat().reduced (2.0f);
-        const int sourceIdx = std::clamp (static_cast<int> (loadP (pSource)), 0, 8);
+        const int sourceIdx = std::clamp (static_cast<int> (loadP (pSource)), 0, 9);
         drawTipsOverlay (g, area, sourceIdx);
     }
 }
@@ -3007,8 +3289,8 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
 
     setupCombo (motionRouteBox, { "Pre-Stage", "Post-Stage", "Wet Only" }, motionRouteLbl, "ROUTING", true);
     setupCombo (motionModeBox,  { "Vocal Drift", "Wide Micro-Pan", "Orbit AM+FM" }, motionModeLbl, "MOTION MODE", true);
-    setupCombo (sourceBox,      { "Vocals", "Drums", "Guitar / Piano / Synth", "Monitors", "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)", "Line / Direct", "FRFR Cab" }, sourceLbl, "STAGE SOURCE", true);
-    setupCombo (monitorBox,     { "Hi-Fi Reference", "NS-10 Nearfield", "Club Sub-Monitor" }, monitorLbl, "MONITOR", true);
+    setupCombo (sourceBox,      { "Vocals", "Drums", "Guitar / Piano / Synth", "Monitors", "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)", "Line / Direct", "FRFR Cab", "Translation / Lo-Fi" }, sourceLbl, "STAGE SOURCE", true);
+    setupCombo (monitorBox,     { "Hi-Fi Reference", "NS-10 Nearfield", "Club Sub-Monitor", "Audiophile Hi-End" }, monitorLbl, "MONITOR", true);
     setupCombo (roomBox,        { "Metro / Glass", "Modern Dry Booth" }, roomLbl, "MODERN ROOM", true);
     setupCombo (wallsBox,       { "Tight / Controlled", "Bright / Open" }, wallsLbl, "ACOUSTICS", true);
     setupCombo (preampBox,      { "EP-1 Glue + Low Rec", "EP-1 Pure (0ms)", "Modern Clean (SS)", "Hi-Fi Tube", "Neve Class-A", "Pultec 12AX7", "API 2520" }, preampLbl, "PREAMP & GLUE", true);
@@ -3211,8 +3493,9 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
         {
             sourcePopupWasActive = false;
             sourceGraceTicks = 0;
-            // En Line/Direct (7) y FRFR Cab (8) el usuario elige libremente CLOSE STEREO
-            if (srcIdx < 7)
+            // En Line/Direct (7) y FRFR Cab (8) el usuario elige libremente CLOSE STEREO;
+            // al entrar a Translation / Lo-Fi (9) habilita Stereo por defecto (Vinyl LP / Car / Club / Earbuds)
+            if (srcIdx < 7 || srcIdx == 9)
             {
                 const bool isMonoSource = (srcIdx == 0 || srcIdx == 4 || srcIdx == 6);
                 if (auto* pMainSt = audioProcessor.apvts.getParameter ("mainStereo"))
@@ -3701,19 +3984,38 @@ void ShangriLabModernEditor::mirrorEqParamIfLinked (const juce::String& paramSuf
 void ShangriLabModernEditor::updateMonitorBoxForSource (int sourceIdx)
 {
     lastSourceForMonIdx = sourceIdx;
-    const bool isFrfr = (sourceIdx == 8);
-    monitorLbl.setText (isFrfr ? "FRFR CABINET" : "MONITOR", juce::dontSendNotification);
-    if (isFrfr)
+    const int nextMode = (sourceIdx == 9) ? 2 : ((sourceIdx == 8) ? 1 : 0);
+    if (nextMode == lastMonitorComboMode)
+        return;
+
+    lastMonitorComboMode = nextMode;
+    monitorAtt.reset();
+    monitorBox.clear (juce::dontSendNotification);
+
+    if (nextMode == 2) // Translation / Lo-Fi -> bound to translationModel (0..7)
     {
-        monitorBox.changeItemText (1, "FRFR Guitar (12\")");
-        monitorBox.changeItemText (2, "FRFR Bass (15\")");
-        monitorBox.changeItemText (3, "FRFR Studio (Flat)");
+        monitorLbl.setText ("PLAYBACK SYSTEM", juce::dontSendNotification);
+        monitorBox.addItemList ({
+            "Vinyl Player", "Car Cabin (SUV)", "Club PA (Line Array)", "Earbuds / In-Ear",
+            "Smartphone Speaker", "Boombox / BT Speaker", "Vintage Radio (AM)", "Megaphone (Bullhorn)"
+        }, 1);
+        monitorAtt = std::make_unique<ComboAtt> (audioProcessor.apvts, "translationModel", monitorBox);
     }
-    else
+    else if (nextMode == 1) // FRFR Cab -> bound to monitorType (0..3)
     {
-        monitorBox.changeItemText (1, "Hi-Fi Reference");
-        monitorBox.changeItemText (2, "NS-10 Nearfield");
-        monitorBox.changeItemText (3, "Club Sub-Monitor");
+        monitorLbl.setText ("FRFR CABINET", juce::dontSendNotification);
+        monitorBox.addItemList ({
+            "FRFR Guitar (12\")", "FRFR Bass (15\")", "FRFR Studio (Flat)", "FRFR Studio (Wide)"
+        }, 1);
+        monitorAtt = std::make_unique<ComboAtt> (audioProcessor.apvts, "monitorType", monitorBox);
+    }
+    else // Monitors -> bound to monitorType (0..3)
+    {
+        monitorLbl.setText ("MONITOR", juce::dontSendNotification);
+        monitorBox.addItemList ({
+            "Hi-Fi Reference", "NS-10 Nearfield", "Club Sub-Monitor", "Audiophile Hi-End"
+        }, 1);
+        monitorAtt = std::make_unique<ComboAtt> (audioProcessor.apvts, "monitorType", monitorBox);
     }
     monitorBox.repaint();
 }
@@ -3810,6 +4112,7 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
     setParam ("phaseInvert", 0.0f);
     setParam ("mainStereo", 0.0f);
     setParam ("monitorType", 0.0f);
+    setParam ("translationModel", 0.0f);
     setParam ("pairSpread", 1.0f);
     setParam ("roomAirTail", 0.42f);
     setParam ("preampCircuit", 0.0f);
@@ -4297,6 +4600,45 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("eqOn", 1.0f); setParam ("eqHpf", 150.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f); setParam ("eqAir", 0.26f); setParam ("compOn", 0.0f);
             break;
 
+        // =====================================================================
+        // F. REFERENCE, AUDIOPHILE & TRANSLATION / LO-FI (41..44)
+        // =====================================================================
+        case 40: // 41. Reference - Audiophile Hi-End (B&W Towers Check)
+            setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 3.0f);
+            setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f); setParam ("roomAirTail", 0.44f);
+            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.10f);
+            setMics (0.0f, 0.20f, 0.96f, 0.0f, 0.50f, 0.24f, -0.64f, 0.78f, 0.16f, 0.64f, 0.78f, 0.16f);
+            setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
+            break;
+
+        case 41: // 42. Translation - Car Cabin SUV Mix Check
+            setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 1.0f);
+            setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f); setParam ("glueDrive", 0.18f);
+            setMics (0.0f, 0.16f, 1.00f, 0.0f, 0.34f, 0.16f, -0.50f, 0.62f, 0.0f, 0.50f, 0.62f, 0.0f);
+            setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
+            break;
+
+        case 42: // 43. Translation - Vinyl 33 RPM Warm Lo-Fi (Subtle Crackle)
+            setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 0.0f);
+            setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
+            setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.28f);
+            setMics (0.0f, 0.18f, 0.98f, 0.0f, 0.42f, 0.20f, -0.58f, 0.70f, 0.10f, 0.58f, 0.70f, 0.10f);
+            setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
+            break;
+
+        case 43: // 44. Creative - Vintage AM Radio / Megaphone
+            setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 6.0f);
+            setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 0.0f); setParam ("phaseAlign", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
+            setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.36f);
+            setMics (0.0f, 0.16f, 1.02f, 0.0f, 0.38f, 0.20f, -0.52f, 0.68f, 0.0f, 0.52f, 0.68f, 0.0f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.48f); setParam ("chamberPreDelay", 22.0f);
+            setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
+            break;
+
         default: break;
     }
 
@@ -4356,13 +4698,17 @@ void ShangriLabModernEditor::rebuildPresetMenu (const juce::String& selectPathOr
         "37. Monitors - Hi-Fi Reference Studio Re-Mic",
         "38. Monitors - NS-10 Nearfield Studio Check",
         "39. Mix Bus - Modern VCA Glue + Fresh Air (Line Direct)",
-        "40. Aux 100% Wet - Glass Hall Modern Reverb Bus"
+        "40. Aux 100% Wet - Glass Hall Modern Reverb Bus",
+        "41. Reference - Audiophile Hi-End (B&W Towers)",
+        "42. Translation - Car Cabin SUV Mix Check",
+        "43. Translation - Vinyl 33 RPM Warm Lo-Fi",
+        "44. Creative - Vintage AM Radio / Megaphone"
     };
 
     presetEntries.clear();
     presetBox.clear (juce::dontSendNotification);
 
-    presetBox.addSectionHeading ("FACTORY (40)");
+    presetBox.addSectionHeading ("FACTORY (44)");
     for (int i = 0; i < factoryNames.size(); ++i)
     {
         const int id = i + 1;
@@ -4482,7 +4828,7 @@ void ShangriLabModernEditor::syncPresetBoxSelectionOnly (const juce::String& sel
             }
         }
     }
-    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < 40)
+    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < 44)
         targetMenuId = selectFactoryIdx + 1;
 
     activePresetMenuId = targetMenuId;
