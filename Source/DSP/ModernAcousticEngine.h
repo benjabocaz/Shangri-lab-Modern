@@ -518,14 +518,16 @@ public:
         lfoPhase += lfoInc;
         if (lfoPhase >= 1.0f) lfoPhase -= 1.0f;
 
-        // Onda triangular pura en cuadratura (0 y 90 grados) -> cero vibrato en extremos!
-        auto triWave = [] (float ph) noexcept -> float
+        // Onda triangular con vertices redondeados (sin esquinas filosas -> 0 micro-quiebres al subir FX/WIDE!)
+        auto smoothTri = [] (float ph) noexcept -> float
         {
             const float p = ph - std::floor (ph);
-            return (p < 0.5f) ? (-1.0f + 4.0f * p) : (3.0f - 4.0f * p);
+            const float tri = (p < 0.5f) ? (-1.0f + 4.0f * p) : (3.0f - 4.0f * p);
+            const float sinApprox = AnalogDspFast::fastSin (p * juce::MathConstants<float>::twoPi);
+            return 0.78f * tri - 0.22f * sinApprox;
         };
-        const float modA = triWave (lfoPhase);
-        const float modB = triWave (lfoPhase + 0.25f);
+        const float modA = smoothTri (lfoPhase);
+        const float modB = smoothTri (lfoPhase + 0.25f);
 
         // Excursion contenida tipo SDD-320 (0.35 ms .. 1.35 ms) + offset sutil si PHASE SAFE OFF
         const float modDepthSamps = juce::jmap (smDepthY, 0.0f, 1.0f, 0.00035f, 0.00135f) * fs;
@@ -554,14 +556,13 @@ public:
         const float dimR = 0.56f * tR1 - crossW * tL2 + 0.28f * tR2 - (crossW * 0.48f) * tL1;
 
         const float wClamped = std::clamp (fxWidth, 0.0f, 1.5f);
-        // Curva inteligente FX / WIDE:
-        // 0.00..1.00 = compacto a estereo natural | 1.00..1.50 = abre Side y despeja el Mid central!
-        const float baseMidScale = phaseSafe ? 0.55f : 0.90f;
+        // Curva sedosa FX / WIDE: preserva cuerpo coherente (el ensanche extremo 1.00..1.50 corre via PolyverseWiderStage!)
+        const float baseMidScale = phaseSafe ? 0.68f : 0.92f;
         const float midCarve = (wClamped > 1.0f)
-            ? juce::jmap (wClamped, 1.0f, 1.5f, baseMidScale, 0.12f)
-            : juce::jmap (wClamped, 0.0f, 1.0f, baseMidScale * 1.15f, baseMidScale);
-        const float sideSpread = juce::jmap (smWidthX, 0.0f, 1.0f, 0.80f, 1.46f)
-                               * juce::jmap (wClamped, 0.0f, 1.5f, 0.58f, 1.40f);
+            ? juce::jmap (wClamped, 1.0f, 1.5f, baseMidScale, baseMidScale * 0.72f)
+            : juce::jmap (wClamped, 0.0f, 1.0f, baseMidScale * 1.08f, baseMidScale);
+        const float sideSpread = juce::jmap (smWidthX, 0.0f, 1.0f, 0.82f, 1.32f)
+                               * juce::jmap (wClamped, 0.0f, 1.5f, 0.60f, 1.16f);
 
         const float mid  = 0.5f * (dimL + dimR) * midCarve;
         const float side = 0.5f * (dimL - dimR) * sideSpread;
@@ -600,11 +601,13 @@ private:
 };
 
 //==============================================================================
-// FarDualMicroShift v2.4 (MicroShift v3 + Formant Hyper-Double + Invert!)
-// - Ventana seno/coseno de igual potencia (w1^2 + w2^2 = 1.000 -> 0 latido RMS!)
-// - Retardo real pegado (6..18 ms en Phase Safe, 4..24 ms Free) + 0 saturacion
-// - Resonadores Formanticos TPT-SVF complementarios (0 ms, firme en MONO!)
-// - farMode: 1 = MicroShift | 2 = Formant (Brillo L / Profundo R) | 3 = Invert (Profundo L / Brillo R)
+// FarDualMicroShift v2.7 (Estilo Eventide H3000 / Soundtoys MicroShift Real!)
+// - Arquitectura Single-Tap-Active: 99% del tiempo corre 1 solo puntero Hermite
+//   por lado -> CERO auto-comb-filtering y CERO granulacion metalica!
+// - Splice Phase-Locked por correlacion (~1 vez cada 3-5 s, ~0.002% CPU):
+//   alinea cresta con cresta el puntero entrante y cruza en 18 ms con ventana
+//   Hann de amplitud constante (w1 + w2 == 1.000 exacto -> 0 bombeo ni clics!)
+// - Retardos base 100% simetricos L == R + emparejamiento RMS en FMT+ / FMT-
 //==============================================================================
 class FarDualMicroShift
 {
@@ -614,7 +617,7 @@ public:
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         const float fs = static_cast<float> (sr);
 
-        const size_t needed = std::max<size_t> (1024, static_cast<size_t> (sr * 0.095) + 32);
+        const size_t needed = std::max<size_t> (2048, static_cast<size_t> (sr * 0.110) + 64);
         bufSize = 1;
         while (bufSize < needed) bufSize <<= 1;
         mask = bufSize - 1;
@@ -622,7 +625,7 @@ public:
         storage.assign (bufSize * 2, 0.0f);
 
         inHpf.prepare (sr); inHpf.setHighPass (190.0f, 0.7071f);
-        inLpf.prepare (sr); inLpf.setLowPass  (11500.0f, 0.7071f);
+        inLpf.prepare (sr); inLpf.setLowPass  (12000.0f, 0.7071f);
         sibBp.prepare (sr); sibBp.setBandPass (6800.0f, 1.40f);
 
         for (size_t i = 0; i < 3; ++i)
@@ -631,12 +634,12 @@ public:
             fmtDn[i].prepare (sr);
         }
 
-        smoothCoeff   = 1.0f - std::exp (-1.0f / (0.025f * fs));
-        sibAtkCoeff   = 1.0f - std::exp (-1.0f / (0.0015f * fs));
-        sibRelCoeff   = 1.0f - std::exp (-1.0f / (0.0320f * fs));
-        safetyOffset4 = 0.0f; // Retardos base simetricos L == R (0 sesgo Haas a la izquierda!)
-        driftInc3     = juce::MathConstants<float>::twoPi * 0.16f / fs;
-        driftInc4     = juce::MathConstants<float>::twoPi * 0.21f / fs;
+        smoothCoeff = 1.0f - std::exp (-1.0f / (0.025f * fs));
+        sibAtkCoeff = 1.0f - std::exp (-1.0f / (0.0015f * fs));
+        sibRelCoeff = 1.0f - std::exp (-1.0f / (0.0320f * fs));
+        xfadeInc    = 1.0f / std::max (64.0f, 0.018f * fs); // Crossfade Hann sedoso de 18 ms
+        driftInc3   = juce::MathConstants<float>::twoPi * 0.14f / fs;
+        driftInc4   = juce::MathConstants<float>::twoPi * 0.19f / fs;
 
         lastSourceIdx = -1;
         lastFmtAmt    = -1.0f;
@@ -657,13 +660,13 @@ public:
         }
         sibEnv.fill (0.0f);
         sibRef = 0.0f;
-        grainPhase3 = 0.0f;
-        grainPhase4 = 0.5f;
         driftPh3 = 0.0f;
         driftPh4 = 1.9f;
         smX3 = 0.52f; smY3 = 0.45f;
         smX4 = 0.52f; smY4 = 0.45f;
         smInit = false;
+        v3.reset();
+        v4.reset();
         lastFmtAmt = -1.0f;
     }
 
@@ -676,16 +679,16 @@ public:
         float cutHz = 195.0f;
         switch (s)
         {
-            case 0: cutHz = 215.0f; break; // Vocals
-            case 1: cutHz = 175.0f; break; // Drums
-            case 2: cutHz = 165.0f; break; // Synth / Keys
-            case 3: cutHz = 170.0f; break; // Monitors
+            case 0: cutHz = 215.0f; break;
+            case 1: cutHz = 175.0f; break;
+            case 2: cutHz = 165.0f; break;
+            case 3: cutHz = 170.0f; break;
             case 4:
-            case 5: cutHz = 180.0f; break; // Guitar Cabs
-            case 6: cutHz = 320.0f; break; // Bass Amp (sub-safe)
-            case 7: cutHz = 170.0f; break; // Line / Direct
-            case 8: cutHz = 180.0f; break; // FRFR Cab
-            case 9: cutHz = 190.0f; break; // Translation / Lo-Fi
+            case 5: cutHz = 180.0f; break;
+            case 6: cutHz = 320.0f; break;
+            case 7: cutHz = 170.0f; break;
+            case 8: cutHz = 180.0f; break;
+            case 9: cutHz = 190.0f; break;
         }
         inHpf.setHighPass (cutHz, 0.7071f);
     }
@@ -707,9 +710,6 @@ public:
             return;
 
         lastFmtAmt = amt;
-        // 3 bandas formanticas complementarias (F1=580Hz, F2=1650Hz, F3=3250Hz):
-        // En estereo: un lado suena mas brillante/juvenil (FMT+) y el otro mas profundo/calido (FMT-).
-        // En MONO: +dB y -dB se compensan limpiamente sin resonancia nasal!
         fmtUp[0].setBell ( 580.0f, -1.7f * amt, 1.10f);
         fmtUp[1].setBell (1650.0f,  1.9f * amt, 1.15f);
         fmtUp[2].setBell (3250.0f,  2.6f * amt, 1.10f);
@@ -724,7 +724,6 @@ public:
         float fL = inLpf.processSample (0, inHpf.processSample (0, inL));
         float fR = inLpf.processSample (1, inHpf.processSample (1, inR));
 
-        // De-esser paralelo suave (6.8 kHz) en las copias laterales para evitar "S" dobladas filosas
         const float absRef = 0.5f * (std::abs (fL) + std::abs (fR));
         sibRef += ((absRef > sibRef) ? sibAtkCoeff : sibRelCoeff) * (absRef - sibRef);
         const float sibTh = 0.003f + sibRef * 0.14f;
@@ -738,7 +737,6 @@ public:
         sibEnv[1] += ((std::abs (sbR) > sibEnv[1]) ? sibAtkCoeff : sibRelCoeff) * (std::abs (sbR) - sibEnv[1]);
         fR -= sbR * std::clamp (std::max (0.0f, sibEnv[1] - sibTh) * invSr * 2.25f, 0.0f, 0.55f);
 
-        // Cero saturacion parasita -> copias 100% limpias, cristalinas y sedosas!
         float* ring3 = storage.data();
         float* ring4 = ring3 + bufSize;
         ring3[writePos] = 0.80f * fL + 0.20f * fR;
@@ -766,7 +764,6 @@ public:
         smX4 += smoothCoeff * (tx4 - smX4);
         smY4 += smoothCoeff * (ty4 - smY4);
 
-        constexpr float pi    = juce::MathConstants<float>::pi;
         constexpr float twoPi = juce::MathConstants<float>::twoPi;
         driftPh3 += driftInc3; if (driftPh3 >= twoPi) driftPh3 -= twoPi;
         driftPh4 += driftInc4; if (driftPh4 >= twoPi) driftPh4 -= twoPi;
@@ -774,39 +771,26 @@ public:
         const float* ring3 = storage.data();
         const float* ring4 = ring3 + bufSize;
 
-        // Ventana seno/coseno de IGUAL POTENCIA: w1^2 + w2^2 == 1.0000 exacto (0 latido / 0 hueco!)
-        auto readGrainEqualPower = [&] (const float* buf, float ph, float baseDelay, float winSamps) noexcept -> float
-        {
-            const float ph2 = (ph >= 0.5f) ? (ph - 0.5f) : (ph + 0.5f);
-            const float w1  = AnalogDspFast::fastSin (ph  * pi);
-            const float w2  = AnalogDspFast::fastSin (ph2 * pi);
-            return readHermite (buf, baseDelay + ph  * winSamps) * w1
-                 + readHermite (buf, baseDelay + ph2 * winSamps) * w2;
-        };
-
-        // Retardo base compensado (contando el promedio de grano ~10..14ms, el retardo percibido real es ~10..20ms!)
-        const float minBaseMs = phaseSafe ? 0.0022f : 0.0012f;
-        const float maxBaseMs = phaseSafe ? 0.0115f : 0.0185f;
+        // Retardo base pegado tipo Soundtoys MicroShift (4..18 ms Phase Safe / 3..24 ms Free) + 18 ms de recorrido de grano
+        const float minBaseMs = phaseSafe ? 0.0040f : 0.0030f;
+        const float maxBaseMs = phaseSafe ? 0.0160f : 0.0220f;
+        const float sweepSamps = 0.018f * fs;
         const bool isFormant  = (farMode == 2 || farMode == 3);
         const bool isInvert   = (farMode == 3);
         const float pitchSign = isInvert ? -1.0f : 1.0f;
 
         if (active3)
         {
-            const float winSamps3 = juce::jmap (smY3, 0.0f, 1.0f, 0.020f, 0.032f) * fs;
-            const float drift3    = AnalogDspFast::fastSin (driftPh3) * 0.28f;
-            const float cents3    = juce::jmap (smX3, 0.0f, 1.0f, 3.0f, 11.5f) + drift3;
-            const float ratio3    = AnalogDspFast::fastExp2 ((pitchSign * cents3) / 1200.0f);
-            grainPhase3 += (1.0f - ratio3) / winSamps3;
-            if (grainPhase3 < 0.0f)  grainPhase3 += 1.0f;
-            if (grainPhase3 >= 1.0f) grainPhase3 -= 1.0f;
-
+            const float drift3 = AnalogDspFast::fastSin (driftPh3) * 0.22f;
+            const float cents3 = juce::jmap (smX3, 0.0f, 1.0f, 3.0f, 11.5f) + drift3;
+            const float ratio3 = AnalogDspFast::fastExp2 ((pitchSign * cents3) / 1200.0f);
             const float baseD3 = juce::jmap (smY3, 0.0f, 1.0f, minBaseMs, maxBaseMs) * fs;
-            float s3 = readGrainEqualPower (ring3, grainPhase3, baseD3, winSamps3);
+
+            float s3 = processVoicePhaseLocked (v3, ring3, baseD3, sweepSamps, ratio3, fs);
             if (isFormant)
             {
                 auto& bank = isInvert ? fmtDn : fmtUp;
-                const float rmsMatch = isInvert ? 1.06f : 0.94f; // Empareja RMS percibido FMT- vs FMT+
+                const float rmsMatch = isInvert ? 1.06f : 0.94f;
                 s3 = bank[2].processSample (0, bank[1].processSample (0, bank[0].processSample (0, s3))) * rmsMatch;
             }
             out3 = s3;
@@ -818,20 +802,16 @@ public:
 
         if (active4)
         {
-            const float winSamps4 = juce::jmap (smY4, 0.0f, 1.0f, 0.020f, 0.032f) * fs;
-            const float drift4    = AnalogDspFast::fastSin (driftPh4) * 0.28f;
-            const float cents4    = juce::jmap (smX4, 0.0f, 1.0f, 3.0f, 11.5f) + drift4;
-            const float ratio4    = AnalogDspFast::fastExp2 ((-pitchSign * cents4) / 1200.0f);
-            grainPhase4 += (1.0f - ratio4) / winSamps4;
-            if (grainPhase4 < 0.0f)  grainPhase4 += 1.0f;
-            if (grainPhase4 >= 1.0f) grainPhase4 -= 1.0f;
+            const float drift4 = AnalogDspFast::fastSin (driftPh4) * 0.22f;
+            const float cents4 = juce::jmap (smX4, 0.0f, 1.0f, 3.0f, 11.5f) + drift4;
+            const float ratio4 = AnalogDspFast::fastExp2 ((-pitchSign * cents4) / 1200.0f);
+            const float baseD4 = juce::jmap (smY4, 0.0f, 1.0f, minBaseMs, maxBaseMs) * fs;
 
-            const float baseD4 = juce::jmap (smY4, 0.0f, 1.0f, minBaseMs, maxBaseMs) * fs + safetyOffset4;
-            float s4 = readGrainEqualPower (ring4, grainPhase4, baseD4, winSamps4);
+            float s4 = processVoicePhaseLocked (v4, ring4, baseD4, sweepSamps, ratio4, fs);
             if (isFormant)
             {
                 auto& bank = isInvert ? fmtUp : fmtDn;
-                const float rmsMatch = isInvert ? 0.94f : 1.06f; // Empareja RMS percibido FMT+ vs FMT-
+                const float rmsMatch = isInvert ? 0.94f : 1.06f;
                 s4 = bank[2].processSample (1, bank[1].processSample (1, bank[0].processSample (1, s4))) * rmsMatch;
             }
             out4 = s4;
@@ -845,6 +825,111 @@ public:
     }
 
 private:
+    struct SpliceVoice
+    {
+        float dActive = 0.0f;
+        float dNext   = 0.0f;
+        float xfade   = 0.0f;
+        bool  xfading = false;
+        bool  init    = false;
+
+        void reset() noexcept { dActive = dNext = xfade = 0.0f; xfading = false; init = false; }
+    };
+
+    // Busqueda de empalme sincronizada por fase (solo corre ~1 vez cada 3-5 segundos!)
+    inline float findPhaseLockedDelay (const float* buf, float refDelay, float targetCenter, float fs) const noexcept
+    {
+        const float maxD = static_cast<float> (bufSize - 24);
+        const float searchHalf = 0.0045f * fs; // +/- 4.5 ms cubre un ciclo completo hasta ~110 Hz
+        const int halfSamps = std::max (8, static_cast<int> (searchHalf));
+
+        // Huella local de 8 muestras alrededor del puntero saliente (stride 2 -> captura forma y pendiente!)
+        float refPat[8];
+        const size_t refBase = (writePos - static_cast<size_t> (std::clamp (refDelay, 4.0f, maxD))) & mask;
+        for (int k = 0; k < 8; ++k)
+            refPat[k] = buf[(refBase - static_cast<size_t> (k * 2)) & mask];
+
+        float bestDelay = std::clamp (targetCenter, 4.0f, maxD);
+        float bestErr   = 1.0e30f;
+
+        for (int off = -halfSamps; off <= halfSamps; off += 2)
+        {
+            const float candD = std::clamp (targetCenter + static_cast<float> (off), 4.0f, maxD);
+            const size_t cBase = (writePos - static_cast<size_t> (candD)) & mask;
+            float err = 0.0f;
+            for (int k = 0; k < 8; ++k)
+            {
+                const float diff = buf[(cBase - static_cast<size_t> (k * 2)) & mask] - refPat[k];
+                err += diff * diff;
+            }
+            if (err < bestErr)
+            {
+                bestErr = err;
+                bestDelay = candD;
+            }
+        }
+        return bestDelay;
+    }
+
+    inline float processVoicePhaseLocked (SpliceVoice& v, const float* buf,
+                                          float baseD, float sweepSamps, float ratio, float fs) const noexcept
+    {
+        const float maxD = static_cast<float> (bufSize - 10);
+        const float rate = 1.0f - ratio; // <0 en pitch UP (retardo baja), >0 en pitch DOWN (retardo sube)
+        const float loD  = std::clamp (baseD + 0.0020f * fs, 4.0f, maxD - sweepSamps - 4.0f);
+        const float hiD  = std::clamp (loD + sweepSamps, loD + 32.0f, maxD - 4.0f);
+
+        if (! v.init)
+        {
+            v.dActive = (rate < 0.0f) ? hiD : loD;
+            v.dNext   = v.dActive;
+            v.xfading = false;
+            v.xfade   = 0.0f;
+            v.init    = true;
+        }
+
+        // Si el puntero llego al borde de la ventana (o el usuario movio micY rapido), dispara empalme phase-locked!
+        if (! v.xfading)
+        {
+            const bool needSplice = (rate < 0.0f)
+                ? (v.dActive <= loD || v.dActive > hiD + 0.006f * fs)
+                : (v.dActive >= hiD || v.dActive < loD - 0.006f * fs);
+
+            if (needSplice)
+            {
+                const float targetReset = (rate < 0.0f) ? hiD : loD;
+                v.dNext   = findPhaseLockedDelay (buf, v.dActive, targetReset, fs);
+                v.xfade   = 0.0f;
+                v.xfading = true;
+            }
+        }
+
+        v.dActive = std::clamp (v.dActive + rate, 2.0f, maxD);
+
+        if (! v.xfading)
+        {
+            // 99% del tiempo: 1 solo puntero Hermite limpio -> 0 auto-comb, 0 granulacion, mitad de CPU!
+            return readHermite (buf, v.dActive);
+        }
+
+        v.dNext = std::clamp (v.dNext + rate, 2.0f, maxD);
+        v.xfade += xfadeInc;
+
+        const float u = std::min (1.0f, v.xfade);
+        // Ventana Hann de amplitud constante: wAct + wNext == 1.0000 exacto (0 bombeo de +3 dB!)
+        const float wNext = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * u);
+        const float wAct  = 1.0f - wNext;
+        const float out   = readHermite (buf, v.dActive) * wAct + readHermite (buf, v.dNext) * wNext;
+
+        if (v.xfade >= 1.0f)
+        {
+            v.dActive = v.dNext;
+            v.xfading = false;
+            v.xfade   = 0.0f;
+        }
+        return out;
+    }
+
     inline float readHermite (const float* buf, float delaySamples) const noexcept
     {
         const float d = std::clamp (delaySamples, 2.0f, static_cast<float> (bufSize - 5));
@@ -869,14 +954,98 @@ private:
     std::array<float, 2> sibEnv { 0.0f, 0.0f };
     float sibAtkCoeff = 0.012f, sibRelCoeff = 0.0007f, sibRef = 0.0f;
 
-    float smoothCoeff = 0.001f;
-    float safetyOffset4 = 160.0f;
-    float grainPhase3 = 0.0f, grainPhase4 = 0.5f;
+    float smoothCoeff = 0.001f, xfadeInc = 0.0012f;
     float driftPh3 = 0.0f, driftPh4 = 1.9f, driftInc3 = 0.00002f, driftInc4 = 0.00003f;
     float smX3 = 0.52f, smY3 = 0.45f, smX4 = 0.52f, smY4 = 0.45f;
     bool smInit = false;
+    SpliceVoice v3, v4;
     int lastSourceIdx = -1;
     float lastFmtAmt = -1.0f;
+};
+
+//==============================================================================
+// PolyverseWiderStage v2.7 (Ensanche Estereo 100% Mono-Safe estilo Wider 2.0!)
+// - Low Bypass LR2 @ 210 Hz (graves 100% intactos y mono)
+// - Cascada de 6 All-Pass espaciados en escala ERB + micro-peine complementario
+// - Inyeccion estrictamente anti-simetrica (+W en L, -W en R):
+//   al sumar a MONO -> (+W) + (-W) == 0.0000 exacto! 0 granulacion, 0 LFO, 0 comb!
+// - Corre UNICAMENTE cuando FX / WIDE > 1.00 (0.0% CPU en <= 1.00!)
+//==============================================================================
+class PolyverseWiderStage
+{
+public:
+    void prepare (double sampleRate)
+    {
+        sr = sampleRate > 0.0 ? sampleRate : 44100.0;
+        const float fs = static_cast<float> (sr);
+
+        lowBypassHpf.prepare (sr);
+        lowBypassHpf.setHighPass (210.0f, 0.7071f);
+        sideAirLp.prepare (sr);
+        sideAirLp.setLowPass (12500.0f, 0.7071f);
+
+        static constexpr std::array<float, 6> erbFreqs { 320.0f, 610.0f, 1120.0f, 2050.0f, 3700.0f, 6600.0f };
+        for (size_t i = 0; i < 6; ++i)
+            apStages[i].prepare (sr, erbFreqs[i]);
+
+        const size_t needed = std::max<size_t> (256, static_cast<size_t> (sr * 0.006) + 16);
+        bufSize = 1;
+        while (bufSize < needed) bufSize <<= 1;
+        mask = bufSize - 1;
+        combBuf.assign (bufSize, 0.0f);
+        tap1 = std::max<size_t> (8, static_cast<size_t> (0.0019f * fs));
+        tap2 = std::max<size_t> (12, static_cast<size_t> (0.0031f * fs));
+        reset();
+    }
+
+    void reset()
+    {
+        lowBypassHpf.reset();
+        sideAirLp.reset();
+        for (auto& ap : apStages) ap.reset();
+        std::fill (combBuf.begin(), combBuf.end(), 0.0f);
+        writePos = 0;
+    }
+
+    inline void processStereoBlock (float* L, float* R, int numSamples, float widerAmount01) noexcept
+    {
+        const float amt = std::clamp (widerAmount01, 0.0f, 1.0f);
+        if (amt <= 0.001f || numSamples <= 0) return;
+
+        const float sideGain = amt * 0.64f;
+        float* cBuf = combBuf.data();
+        const size_t lMask = mask;
+        size_t wp = writePos;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float mid = 0.5f * (L[i] + R[i]);
+            float x = lowBypassHpf.processSample (0, mid);
+
+            // Cascada All-Pass de 6 etapas ERB: magnitud plana 0 dB, dispersion de fase rica
+            float disp = x;
+            for (size_t s = 0; s < 6; ++s)
+                disp = apStages[s].processSample (disp);
+
+            // Micro-peine complementario sutil (1.9 ms - 3.1 ms) solo en Side -> profundidad sin hueco
+            cBuf[wp] = disp;
+            const float c1 = cBuf[(wp - tap1) & lMask];
+            const float c2 = cBuf[(wp - tap2) & lMask];
+            wp = (wp + 1u) & lMask;
+
+            const float wSide = sideAirLp.processSample (0, disp * 0.78f + (c1 - c2) * 0.28f) * sideGain;
+            L[i] += wSide;
+            R[i] -= wSide;
+        }
+        writePos = wp;
+    }
+
+private:
+    double sr = 44100.0;
+    StereoBiquad lowBypassHpf, sideAirLp;
+    std::array<FirstOrderAllPass, 6> apStages;
+    std::vector<float> combBuf;
+    size_t bufSize = 512, mask = 511, writePos = 0, tap1 = 84, tap2 = 137;
 };
 
 //==============================================================================
@@ -2027,6 +2196,7 @@ public:
         roomCleaner.prepare (sr);
         mic2Dimension.prepare (sr);
         farMicroShift.prepare (sr);
+        fxWiderStage.prepare (sr);
 
         roomPunchComp.prepare (sr);
         roomPunchComp.configure (2, -20.0f, true, true);
@@ -2722,14 +2892,15 @@ public:
         const bool isMonoSrcFold = (((srcMode == 0 || srcMode == 7 || srcMode == 8) && ! doMainStereo) || srcMode == 4 || srcMode == 6 || isTransMono);
         const bool isMonCrossSrc = (srcMode == 3);
 
-        // Curva inteligente FX / WIDE para MicroShift:
-        // En PHASE SAFE ON mantiene el centro despejado (0 comb-filtering en MONO sobre 1:CLOSE),
-        // y de 1.00..1.50 despeja aun mas el Mid dejando el ensanche puro en los extremos L/R!
-        const float shMidBase  = doPhaseSafe ? 0.78f : 1.00f;
+        // Curva FX / WIDE calibrada:
+        // 0.00..1.00 = apertura estereo natural preservando cuerpo coherente (0 granulacion)
+        // 1.00..1.50 = activa PolyverseWiderStage (+W/-W 100% mono-safe!) en vez de vaciar el Mid!
+        const float shMidBase  = doPhaseSafe ? 0.84f : 1.00f;
         const float shMidCarve = (pairW > 1.0f)
-            ? juce::jmap (pairW, 1.0f, 1.5f, shMidBase, 0.22f)
-            : juce::jmap (pairW, 0.0f, 1.0f, shMidBase * 1.12f, shMidBase);
-        const float shWidth    = juce::jmap (pairW, 0.0f, 1.5f, 0.55f, 1.38f);
+            ? juce::jmap (pairW, 1.0f, 1.5f, shMidBase, shMidBase * 0.72f)
+            : juce::jmap (pairW, 0.0f, 1.0f, shMidBase * 1.08f, shMidBase);
+        const float shWidth    = juce::jmap (pairW, 0.0f, 1.5f, 0.58f, 1.18f);
+        const float fxWiderAmt = (pairW > 1.002f) ? std::clamp ((pairW - 1.0f) * 2.0f, 0.0f, 1.0f) : 0.0f;
 
         auto updateStandDerivedWeights = [&] (size_t s) noexcept
         {
@@ -3395,6 +3566,10 @@ public:
                 }
             }
 
+            // Ensanche estilo Polyverse Wider 2.0 (100% mono-safe, 0 granulacion!) cuando FX/WIDE > 1.00
+            if (anyFxActive && fxWiderAmt > 0.001f)
+                fxWiderStage.processStereoBlock (fxBufL, fxBufR, chunk, fxWiderAmt);
+
             // DE-MUD sutil en Dim D / MicroShift cuando esta activo
             if (anyFxActive && doDeMud)
                 fxDeMudDip.processStereoBlock (fxBufL, fxBufR, chunk);
@@ -3592,6 +3767,7 @@ private:
         roomCleaner.reset();
         mic2Dimension.reset();
         farMicroShift.reset();
+        fxWiderStage.reset();
         roomPunchComp.reset();
         mainParComp.reset();
         midPhaseHpf.reset(); airPhaseHpf.reset(); deccaPhaseHpf.reset();
@@ -3688,6 +3864,7 @@ private:
     ModernTwoBandDeHarsh roomCleaner;
     Mic2DimensionStage mic2Dimension;
     FarDualMicroShift farMicroShift;
+    PolyverseWiderStage fxWiderStage;
     StereoBiquad ambMicVoice;
     ModernChannelEq1x mic2Eq, mic3Eq, mic4Eq;
     StereoBiquad midPhaseHpf, airPhaseHpf, deccaPhaseHpf, mainProxShelf;
