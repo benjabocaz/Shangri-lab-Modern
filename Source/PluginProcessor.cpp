@@ -209,8 +209,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
 
     // 7 EQs (3 Modernos + 4 Clasicos — 5 frecuencias por banda!)
     const juce::StringArray eqModelNames {
-        "Modern Surgical (Pro)", "Modern Mastering", "Pop Air EQ",
-        "El British 73", "El Gringo NY", "El Gringo 55", "El Pulcro"
+        "Modern Surgical (Pro)", "Modern Mastering (Smooth)", "Pop Air EQ (Bright)",
+        "El British 73 (Warm)", "El Gringo NY (Tube)", "El Gringo 55 (Punch)", "El Pulcro (Clean)"
     };
 
     p.push_back (std::make_unique<juce::AudioParameterBool> ("eqOn", "EQ Power", true));
