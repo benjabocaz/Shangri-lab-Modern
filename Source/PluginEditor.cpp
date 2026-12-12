@@ -3271,7 +3271,7 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     setupCombo (preampBox,      { "EP-1 Glue + Low Rec", "EP-1 Glue", "Modern Clean", "Sub-Harmonic Bass" }, preampLbl, "PREAMP & GLUE", true);
     setupCombo (chamberBox,     { "Digital Delay Sync", "Ping-Pong Clean", "Modern Plate", "Glass Hall", "Custom WAV IR", "Delay + Reverb" }, chamberLbl, "DELAY / CHAMBER", true);
     setupCombo (pulsePatternBox,{ "Pump 1/4 (Sidechain)", "Pulse 1/8 (Modern)", "Gate 1/16 (Chop)", "Reverse Swell 1/2" }, pulsePatternLbl, "PATTERN (BPM LOCK)", true);
-    setupCombo (eqTypeBox,      { "Modern Surgical (Pro)", "Modern Mastering", "Pop Air EQ", "El British 73", "El Gringo NY", "El Gringo 55", "El Pulcro" }, eqTypeLbl, "EQ MODEL", true);
+    setupCombo (eqTypeBox,      { "Modern Surgical (Pro)", "Modern Mastering (Smooth)", "Pop Air EQ (Bright)", "El British 73 (Warm)", "El Gringo NY (Tube)", "El Gringo 55 (Punch)", "El Pulcro (Clean)" }, eqTypeLbl, "EQ MODEL", true);
     setupCombo (compBox,        { "OTT (3-Band Up/Down)", "Multipressor (3-Band)", "Modern VCA (Bus Glue)" }, compLbl, "COMP MODEL", true);
     setupCombo (parRouteBox,    { "All Bus", "Stage Mics", "Delay / Ch", "Close Mic" }, parRouteLbl, "PAR ROUTE", true);
 
