@@ -3751,6 +3751,28 @@ void ShangriLabModernEditor::updateStandModeLabels (bool mic2Dim, int farMode)
     roomPad.invalidateStage();
 }
 
+void ShangriLabModernEditor::setActiveAirWeightTab (bool showWeight)
+{
+    showingWeightKnob = showWeight;
+    airTabBtn.setSelected (! showWeight);
+    weightTabBtn.setSelected (showWeight);
+
+    eqAirAtt.reset();
+    eqAirAtt = std::make_unique<SliderAtt> (audioProcessor.apvts,
+                                            showWeight ? "eqWeight" : "eqAir",
+                                            eqAirSlider);
+    eqAirSlider.getProperties().set ("amberKnob", showWeight);
+    eqAirLbl.setText (showWeight ? "SUB WEIGHT" : "FRESH AIR (2x)", juce::dontSendNotification);
+    eqAirLbl.setColour (juce::Label::textColourId, showWeight ? juce::Colour (0xff74400a) : juce::Colour (0xff0c4c8c));
+    eqAirSlider.repaint();
+}
+
+void ShangriLabModernEditor::updateHqModeButtonText()
+{
+    lastHqBtnState = hqModeBtn.getToggleState();
+    hqModeBtn.setButtonText (lastHqBtnState ? "MIXING 2x HQ" : "TRACKING 0ms");
+}
+
 void ShangriLabModernEditor::updateRightRackLabels (int chamberIdx, bool syncOn)
 {
     lastChamberTypeIdx = std::clamp (chamberIdx, 0, 5);
@@ -4124,7 +4146,7 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
     switch (idx)
     {
         // =====================================================================
-        // 00. DEFAULT — BLANK CANVAS (Stage ON: 1:CLOSE + 3/4:FAR sutiles, EQ & Comp ON en 0 dB)
+        // 00. DEFAULT — BLANK CANVAS
         // =====================================================================
         case 0: // 00. Default - Blank Canvas
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
@@ -4137,43 +4159,44 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             break;
 
         // =====================================================================
-        // A. VOCALS (01..04)
+        // VOCALS (01..04)
         // =====================================================================
-        case 1: // 01. Vocal - Pop Lead Pro (EP-1 + MicroShift + Delay+Rev)
+        case 1: // 01. Vocal - Pop Lead Pro
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.32f);
             setParam ("pairSpread", 1.15f); setParam ("roomAttack", 0.18f); setParam ("roomAirTail", 0.44f);
-            setMics (0.0f, 0.14f, 1.00f, 0.0f, 0.44f, 0.24f, -0.68f, 0.38f, 0.26f, 0.68f, 0.38f, 0.26f);
+            setMics (0.0f, 0.14f, 1.00f, 0.0f, 0.44f, 0.28f, -0.68f, 0.38f, 0.30f, 0.68f, 0.38f, 0.30f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 5.0f); setParam ("delaySync", 1.0f); setParam ("chamberPreDelay", 350.0f);
             setParam ("chamberMix", 0.20f); setParam ("chamberDecay", 0.46f);
             setParam ("eqType", 2.0f); setParam ("eqHpf", 88.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f); setParam ("eqAir", 0.26f);
             setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.26f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 2: // 02. Vocal - Dry Booth Silk (Dim D + Modern Plate)
+        case 2: // 02. Vocal - Dry Booth Silk
             setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.28f); setParam ("pairSpread", 1.18f);
-            setMics (0.0f, 0.12f, 1.02f, 0.38f, 0.48f, 0.34f, -0.58f, 0.72f, 0.0f, 0.58f, 0.72f, 0.0f);
+            setMics (0.0f, 0.12f, 1.02f, 0.38f, 0.48f, 0.38f, -0.58f, 0.72f, 0.0f, 0.58f, 0.72f, 0.0f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.52f); setParam ("chamberPreDelay", 26.0f);
             setParam ("eqType", 2.0f); setParam ("eqHpf", 92.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.8f); setParam ("eqAir", 0.32f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 3: // 03. Vocal - Wide Chorus Hyper-Double (FMT + Wider)
+        case 3: // 03. Vocal - Wide Chorus (FMT)
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 2.0f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.24f);
             setParam ("pairSpread", 1.38f); setParam ("roomAttack", 0.28f); setParam ("roomAirTail", 0.50f);
-            setMics (0.0f, 0.14f, 0.94f, 0.52f, 0.50f, 0.30f, -0.86f, 0.46f, 0.42f, 0.86f, 0.46f, 0.42f);
+            setMics (0.0f, 0.14f, 0.94f, 0.52f, 0.50f, 0.36f, -0.86f, 0.46f, 0.48f, 0.86f, 0.46f, 0.48f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.26f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 34.0f); setParam ("chamberWidth", 1.25f);
             setParam ("eqType", 2.0f); setParam ("eqHpf", 105.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f); setParam ("eqAir", 0.35f);
             setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.30f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 4: // 04. Vocal - Stage Attack Bloom (Dry Front + Glass Hall)
+        case 4: // 04. Vocal - Stage Attack Bloom
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("motionOn", 1.0f); setParam ("motionRouting", 2.0f); setParam ("motionMode", 0.0f); setParam ("motionRate", 0.28f); setParam ("motionDepth", 0.28f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.26f);
             setParam ("roomAttack", 0.62f); setParam ("pairSpread", 1.28f); setParam ("roomAirTail", 0.62f);
@@ -4184,9 +4207,9 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             break;
 
         // =====================================================================
-        // B. DRUMS & 808 (05..07)
+        // DRUMS & 808 (05..07)
         // =====================================================================
-        case 5: // 05. Drums - Modern Pop/Rock OTT Punch (Metro Room)
+        case 5: // 05. Drums - Pop/Rock OTT Punch
             setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.28f);
@@ -4198,7 +4221,7 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.40f);
             break;
 
-        case 6: // 06. Drums - Dry Booth Tight Electronic (VCA Glue)
+        case 6: // 06. Drums - Tight Electronic Kit
             setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.24f); setParam ("roomAirTail", 0.24f);
@@ -4209,7 +4232,7 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.28f);
             break;
 
-        case 7: // 07. Drums - 808 & Sub Kit (Sub-Harmonic Bass + OTT)
+        case 7: // 07. Drums - 808 & Sub Kit
             setParam ("source", 7.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
             setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.34f); setParam ("roomAirTail", 0.28f);
@@ -4220,79 +4243,135 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             break;
 
         // =====================================================================
-        // C. SYNTHS, KEYS & PADS (08..10)
+        // KEYS & SYNTHS (08..11)
         // =====================================================================
-        case 8: // 08. Synth / Keys - Dimension D Silk + 3D Far Room
+        case 8: // 08. Keys / Piano - Metro Glass
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
             setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.20f);
             setParam ("pairSpread", 1.24f); setParam ("roomAirTail", 0.52f);
-            setMics (0.0f, 0.20f, 0.94f, 0.48f, 0.54f, 0.42f, -0.74f, 0.80f, 0.28f, 0.74f, 0.80f, 0.28f);
+            setMics (0.0f, 0.20f, 0.94f, 0.48f, 0.54f, 0.46f, -0.74f, 0.80f, 0.28f, 0.74f, 0.80f, 0.28f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.68f); setParam ("chamberPreDelay", 26.0f);
             setParam ("eqType", 1.0f); setParam ("eqHpf", 42.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.4f); setParam ("eqAir", 0.22f);
             setParam ("compType", 2.0f); setParam ("compThresh", -13.5f); setParam ("compMix", 0.55f);
             break;
 
-        case 9: // 09. Synth Pad - MicroShift + Glass Hall Shimmer
+        case 9: // 09. Synth Pad - Orbit Shimmer
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
+            setParam ("motionOn", 1.0f); setParam ("motionRouting", 1.0f); setParam ("motionMode", 2.0f); setParam ("motionRate", 0.45f); setParam ("motionDepth", 0.58f);
             setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.18f);
             setParam ("pairSpread", 1.40f); setParam ("roomAttack", 0.42f); setParam ("roomAirTail", 0.66f);
-            setMics (0.0f, 0.26f, 0.84f, 0.64f, 0.68f, 0.46f, -0.86f, 0.70f, 0.42f, 0.86f, 0.70f, 0.42f);
+            setMics (0.0f, 0.26f, 0.84f, 0.64f, 0.68f, 0.50f, -0.86f, 0.70f, 0.46f, 0.86f, 0.70f, 0.46f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
             setParam ("eqType", 2.0f); setParam ("eqHpf", 60.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 2.0f); setParam ("eqAir", 0.36f);
             setParam ("compType", 2.0f); setParam ("compThresh", -12.0f); setParam ("compMix", 0.45f);
             break;
 
-        case 10: // 10. Synth Pluck / Arp - Synced Ping-Pong 1/8D
+        case 10: // 10. Synth Pluck - Ping-Pong 1/8D
             setParam ("source", 2.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.18f); setParam ("pairSpread", 1.24f);
-            setMics (0.0f, 0.14f, 0.96f, 0.0f, 0.44f, 0.16f, -0.78f, 0.42f, 0.28f, 0.78f, 0.42f, 0.28f);
+            setMics (0.0f, 0.14f, 0.96f, 0.0f, 0.44f, 0.16f, -0.78f, 0.42f, 0.32f, 0.78f, 0.42f, 0.32f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberPreDelay", 260.0f);
             setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.56f); setParam ("chamberWidth", 1.22f);
             setParam ("eqType", 0.0f); setParam ("eqHpf", 80.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.8f); setParam ("eqAir", 0.24f);
             setParam ("compType", 0.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.22f);
             break;
 
+        case 11: // 11. Synth / Pad - Sidechain Pump 1/4
+            setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
+            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
+            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.18f); setParam ("pairSpread", 1.32f);
+            setMics (0.0f, 0.20f, 0.90f, 0.54f, 0.56f, 0.44f, -0.82f, 0.54f, 0.40f, 0.82f, 0.54f, 0.40f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.30f); setParam ("chamberDecay", 0.78f);
+            setParam ("pulseOn", 1.0f); setParam ("pulseStage", 1.0f); setParam ("pulsePattern", 0.0f); setParam ("pulseDepth", 0.74f);
+            setParam ("eqType", 2.0f); setParam ("eqHpf", 72.0f); setParam ("eqAir", 0.28f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -14.0f); setParam ("compMix", 0.55f);
+            break;
+
         // =====================================================================
-        // D. GUITARS & BASS (11..13)
+        // GUITARS (12..15)
         // =====================================================================
-        case 11: // 11. Guitar - Stereo Cab Wall (Dim D + MicroShift)
+        case 12: // 12. Guitar - Mono Cab Focus
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
+            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.34f); setParam ("pairSpread", 1.22f);
+            setMics (0.06f, 0.14f, 1.00f, 0.0f, 0.46f, 0.22f, -0.72f, 0.40f, 0.32f, 0.72f, 0.40f, 0.32f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.46f);
+            setParam ("eqType", 3.0f); setParam ("eqHpf", 82.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.6f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.2f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.65f);
+            break;
+
+        case 13: // 13. Guitar - Stereo Cab Wall
             setParam ("chainOrder", 2.0f); setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.30f); setParam ("pairSpread", 1.32f);
-            setMics (0.0f, 0.18f, 0.94f, 0.50f, 0.50f, 0.32f, -0.82f, 0.52f, 0.34f, 0.82f, 0.52f, 0.34f);
+            setMics (0.0f, 0.18f, 0.94f, 0.50f, 0.50f, 0.38f, -0.82f, 0.52f, 0.38f, 0.82f, 0.52f, 0.38f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberPreDelay", 350.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.44f);
             setParam ("eqType", 0.0f); setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.4f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
             setParam ("compType", 2.0f); setParam ("compThresh", -15.5f); setParam ("compMix", 0.65f);
             break;
 
-        case 12: // 12. Guitar - NAM / Modeler FRFR 12" Dry Booth
+        case 14: // 14. Guitar - NAM / FRFR 12" Booth
             setParam ("chainOrder", 2.0f); setParam ("source", 8.0f); setParam ("monitorType", 0.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 0.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.28f); setParam ("roomAirTail", 0.34f);
-            setMics (0.08f, 0.14f, 1.00f, 0.0f, 0.44f, 0.24f, -0.68f, 0.36f, 0.26f, 0.68f, 0.36f, 0.26f);
+            setMics (0.08f, 0.14f, 1.00f, 0.0f, 0.44f, 0.24f, -0.68f, 0.36f, 0.30f, 0.68f, 0.36f, 0.30f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.46f);
             setParam ("eqType", 0.0f); setParam ("eqHpf", 75.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.4f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.50f);
             break;
 
-        case 13: // 13. Bass - Synth Bass Sub-Harmonic + Wide Top
+        case 15: // 15. Guitar - Clean Indie Chorus
+            setParam ("source", 7.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
+            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.18f); setParam ("pairSpread", 1.30f);
+            setMics (0.0f, 0.16f, 0.96f, 0.56f, 0.62f, 0.48f, -0.74f, 0.78f, 0.22f, 0.74f, 0.78f, 0.22f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.62f); setParam ("chamberPreDelay", 24.0f);
+            setParam ("eqType", 6.0f); setParam ("eqHpf", 85.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.6f); setParam ("eqAir", 0.22f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -15.5f); setParam ("compMix", 0.55f);
+            break;
+
+        // =====================================================================
+        // BASS (16..18)
+        // =====================================================================
+        case 16: // 16. Bass - Modern Amp Rig
+            setParam ("chainOrder", 2.0f); setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
+            setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.36f); setParam ("roomAirTail", 0.22f);
+            setMics (0.0f, 0.14f, 1.04f, 0.0f, 0.42f, 0.18f, -0.50f, 0.68f, 0.0f, 0.50f, 0.68f, 0.0f);
+            setParam ("chamberOn", 0.0f);
+            setParam ("eqType", 4.0f); setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 2.0f); setParam ("eqLow", 2.2f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", -1.4f); setParam ("eqWeight", 0.28f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.78f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 17: // 17. Bass - FRFR 15" Punch
+            setParam ("chainOrder", 2.0f); setParam ("source", 8.0f); setParam ("monitorType", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
+            setParam ("mainStereo", 0.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
+            setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.32f); setParam ("pairSpread", 1.18f);
+            setMics (0.0f, 0.14f, 1.02f, 0.0f, 0.44f, 0.20f, -0.68f, 0.38f, 0.24f, 0.68f, 0.38f, 0.24f);
+            setParam ("chamberOn", 0.0f);
+            setParam ("eqType", 5.0f); setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", 1.4f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -17.5f); setParam ("compMix", 0.65f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 18: // 18. Bass - Synth Bass Wide Top
             setParam ("source", 7.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mainStereo", 0.0f); setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
             setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.38f); setParam ("pairSpread", 1.28f);
-            setMics (0.0f, 0.10f, 1.02f, 0.56f, 0.48f, 0.34f, -0.78f, 0.42f, 0.26f, 0.78f, 0.42f, 0.26f);
+            setMics (0.0f, 0.10f, 1.02f, 0.56f, 0.48f, 0.38f, -0.78f, 0.42f, 0.30f, 0.78f, 0.42f, 0.30f);
             setParam ("chamberOn", 0.0f);
             setParam ("eqType", 0.0f); setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 3.0f); setParam ("eqMid", 1.4f); setParam ("eqWeight", 0.38f);
             setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.26f); setParam ("compScFilter", 1.0f);
             break;
 
         // =====================================================================
-        // E. MIX BUS, AUX & TRANSLATION CHECKS (14..18)
+        // MIX BUS & AUX (19..20)
         // =====================================================================
-        case 14: // 14. Mix Bus - Modern VCA Glue + Fresh Air
+        case 19: // 19. Mix Bus - VCA Glue & Air
             setParam ("roomOn", 0.0f); setParam ("source", 7.0f); setParam ("mainStereo", 1.0f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.14f);
             setParam ("chamberOn", 0.0f);
@@ -4300,7 +4379,7 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("compType", 2.0f); setParam ("compThresh", -12.5f); setParam ("compMix", 0.72f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 15: // 15. Aux 100% Wet - Glass Hall Modern Reverb
+        case 20: // 20. Aux 100% Wet - Glass Hall
             setParam ("mode", 0.0f); setParam ("chainOrder", 0.0f); setParam ("roomOn", 0.0f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 1.0f);
             setParam ("chamberDecay", 0.80f); setParam ("chamberPreDelay", 34.0f); setParam ("chamberWidth", 1.22f);
@@ -4308,7 +4387,19 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("compOn", 0.0f);
             break;
 
-        case 16: // 16. Reference - Audiophile Hi-End (B&W Towers)
+        // =====================================================================
+        // REFERENCE (21..22)
+        // =====================================================================
+        case 21: // 21. Reference - NS-10 Nearfield
+            setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 1.0f);
+            setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f); setParam ("roomAirTail", 0.24f);
+            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.08f);
+            setMics (0.0f, 0.18f, 0.98f, 0.0f, 0.44f, 0.18f, -0.58f, 0.70f, 0.0f, 0.58f, 0.70f, 0.0f);
+            setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
+            break;
+
+        case 22: // 22. Reference - Audiophile Hi-End
             setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 2.0f);
             setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f); setParam ("roomAirTail", 0.44f);
@@ -4317,21 +4408,37 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
             break;
 
-        case 17: // 17. Translation - Car Cabin SUV Mix Check
-            setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 1.0f);
-            setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f); setParam ("glueDrive", 0.18f);
-            setMics (0.0f, 0.16f, 1.00f, 0.0f, 0.34f, 0.16f, -0.50f, 0.62f, 0.0f, 0.50f, 0.62f, 0.0f);
-            setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
-            break;
-
-        case 18: // 18. Translation - Vinyl 33 RPM Warm Lo-Fi
+        // =====================================================================
+        // CREATIVE (23..25)
+        // =====================================================================
+        case 23: // 23. Creative - Vinyl 33 RPM Lo-Fi
             setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 0.0f);
             setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.26f);
+            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.28f);
             setMics (0.0f, 0.18f, 0.98f, 0.0f, 0.42f, 0.20f, -0.58f, 0.70f, 0.10f, 0.58f, 0.70f, 0.10f);
             setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
+            break;
+
+        case 24: // 24. Creative - Vintage AM Radio
+            setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 5.0f);
+            setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 0.0f); setParam ("phaseAlign", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
+            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.36f);
+            setMics (0.0f, 0.16f, 1.02f, 0.0f, 0.38f, 0.20f, -0.52f, 0.68f, 0.0f, 0.52f, 0.68f, 0.0f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.48f); setParam ("chamberPreDelay", 22.0f);
+            setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
+            break;
+
+        case 25: // 25. Creative - Megaphone Bullhorn
+            setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 6.0f);
+            setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 0.0f); setParam ("phaseAlign", 0.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
+            setParam ("preampCircuit", 1.0f); setParam ("glueDrive", 0.42f);
+            setMics (0.0f, 0.16f, 1.00f, 0.0f, 0.42f, 0.24f, -0.62f, 0.74f, 0.16f, 0.62f, 0.74f, 0.16f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("delaySync", 1.0f); setParam ("chamberPreDelay", 260.0f);
+            setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.46f);
+            setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
             break;
 
         default: break;
@@ -4352,70 +4459,96 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
 
 void ShangriLabModernEditor::rebuildPresetMenu (const juce::String& selectPathOrEmpty, int selectFactoryIdx)
 {
-    static const juce::StringArray factoryNames {
-        "00. Default - Blank Canvas",
-        "01. Vocal - Pop Lead Pro (EP-1 + MicroShift + Delay+Rev)",
-        "02. Vocal - Dry Booth Silk (Dim D + Modern Plate)",
-        "03. Vocal - Wide Chorus Hyper-Double (FMT + Wider)",
-        "04. Vocal - Stage Attack Bloom (Dry Front + Glass Hall)",
-        "05. Drums - Modern Pop/Rock OTT Punch (Metro Room)",
-        "06. Drums - Dry Booth Tight Electronic (VCA Glue)",
-        "07. Drums - 808 & Sub Kit (Sub-Harmonic Bass + OTT)",
-        "08. Synth / Keys - Dimension D Silk + 3D Far Room",
-        "09. Synth Pad - MicroShift + Glass Hall Shimmer",
-        "10. Synth Pluck / Arp - Synced Ping-Pong 1/8D",
-        "11. Guitar - Stereo Cab Wall (Dim D + MicroShift)",
-        "12. Guitar - NAM / Modeler FRFR 12\" Dry Booth",
-        "13. Bass - Synth Bass Sub-Harmonic + Wide Top",
-        "14. Mix Bus - Modern VCA Glue + Fresh Air",
-        "15. Aux 100% Wet - Glass Hall Modern Reverb",
-        "16. Reference - Audiophile Hi-End (B&W Towers)",
-        "17. Translation - Car Cabin SUV Mix Check",
-        "18. Translation - Vinyl 33 RPM Warm Lo-Fi"
+    struct FactoryDef
+    {
+        const char* category;
+        const char* name;
     };
+
+    static constexpr std::array<FactoryDef, 26> factoryDefs {{
+        { "",              "00. Default - Blank Canvas" },
+        { "Vocals",        "01. Vocal - Pop Lead Pro" },
+        { "Vocals",        "02. Vocal - Dry Booth Silk" },
+        { "Vocals",        "03. Vocal - Wide Chorus (FMT)" },
+        { "Vocals",        "04. Vocal - Stage Attack Bloom" },
+        { "Drums & 808",   "05. Drums - Pop/Rock OTT Punch" },
+        { "Drums & 808",   "06. Drums - Tight Electronic Kit" },
+        { "Drums & 808",   "07. Drums - 808 & Sub Kit" },
+        { "Keys & Synths", "08. Keys / Piano - Metro Glass" },
+        { "Keys & Synths", "09. Synth Pad - Orbit Shimmer" },
+        { "Keys & Synths", "10. Synth Pluck - Ping-Pong 1/8D" },
+        { "Keys & Synths", "11. Synth / Pad - Sidechain Pump 1/4" },
+        { "Guitars",       "12. Guitar - Mono Cab Focus" },
+        { "Guitars",       "13. Guitar - Stereo Cab Wall" },
+        { "Guitars",       "14. Guitar - NAM / FRFR 12\" Booth" },
+        { "Guitars",       "15. Guitar - Clean Indie Chorus" },
+        { "Bass",          "16. Bass - Modern Amp Rig" },
+        { "Bass",          "17. Bass - FRFR 15\" Punch" },
+        { "Bass",          "18. Bass - Synth Bass Wide Top" },
+        { "Mix Bus & Aux", "19. Mix Bus - VCA Glue & Air" },
+        { "Mix Bus & Aux", "20. Aux 100% Wet - Glass Hall" },
+        { "Reference",     "21. Reference - NS-10 Nearfield" },
+        { "Reference",     "22. Reference - Audiophile Hi-End" },
+        { "Creative",      "23. Creative - Vinyl 33 RPM Lo-Fi" },
+        { "Creative",      "24. Creative - Vintage AM Radio" },
+        { "Creative",      "25. Creative - Megaphone Bullhorn" }
+    }};
 
     presetEntries.clear();
     presetBox.clear (juce::dontSendNotification);
 
-    presetBox.addSectionHeading ("FACTORY (19)");
-    for (int i = 0; i < factoryNames.size(); ++i)
+    auto* rootMenu = presetBox.getRootMenu();
+    if (rootMenu != nullptr)
     {
-        const int id = i + 1;
-        presetBox.addItem (factoryNames[i], id);
-        PresetEntry e;
-        e.menuId      = id;
-        e.isFactory   = true;
-        e.factoryIdx  = i;
-        e.bankName    = "Factory";
-        e.displayName = factoryNames[i];
-        presetEntries.push_back (e);
+        // 00. Default - Blank Canvas directo arriba (1 clic para volver a cero!)
+        rootMenu->addItem (1, factoryDefs[0].name);
+        {
+            PresetEntry e;
+            e.menuId      = 1;
+            e.isFactory   = true;
+            e.factoryIdx  = 0;
+            e.bankName    = "Factory";
+            e.displayName = factoryDefs[0].name;
+            presetEntries.push_back (e);
+        }
+
+        rootMenu->addSeparator();
+        rootMenu->addSectionHeader ("FACTORY");
+
+        static constexpr std::array<const char*, 8> categories {
+            "Vocals", "Drums & 808", "Keys & Synths", "Guitars",
+            "Bass", "Mix Bus & Aux", "Reference", "Creative"
+        };
+
+        for (const char* cat : categories)
+        {
+            juce::PopupMenu sub;
+            for (int i = 1; i < static_cast<int> (factoryDefs.size()); ++i)
+            {
+                const auto& def = factoryDefs[static_cast<size_t> (i)];
+                if (juce::String (def.category) != cat) continue;
+                const int id = i + 1;
+                sub.addItem (id, def.name);
+
+                PresetEntry e;
+                e.menuId      = id;
+                e.isFactory   = true;
+                e.factoryIdx  = i;
+                e.bankName    = cat;
+                e.displayName = def.name;
+                presetEntries.push_back (e);
+            }
+            rootMenu->addSubMenu (cat, sub);
+        }
     }
 
     int nextId = 100;
     const auto rootDir = ShangriLabModernProcessor::getPresetsRootFolder();
-    if (rootDir.isDirectory())
+    if (rootDir.isDirectory() && rootMenu != nullptr)
     {
         juce::Array<juce::File> rootFiles;
         rootDir.findChildFiles (rootFiles, juce::File::findFiles, false, "*.shpreset;*.xml");
         rootFiles.sort();
-        if (! rootFiles.isEmpty())
-        {
-            presetBox.addSeparator();
-            presetBox.addSectionHeading ("CUSTOM");
-            for (const auto& f : rootFiles)
-            {
-                const int id = nextId++;
-                const auto name = f.getFileNameWithoutExtension();
-                presetBox.addItem (name, id);
-                PresetEntry e;
-                e.menuId      = id;
-                e.isFactory   = false;
-                e.bankName    = "Custom";
-                e.displayName = name;
-                e.file        = f;
-                presetEntries.push_back (e);
-            }
-        }
 
         juce::Array<juce::File> bankDirs;
         rootDir.findChildFiles (bankDirs, juce::File::findDirectories, false);
@@ -4429,6 +4562,37 @@ void ShangriLabModernEditor::rebuildPresetMenu (const juce::String& selectPathOr
             if (! d.getFileName().equalsIgnoreCase ("User"))
                 orderedDirs.push_back (d);
 
+        bool addedUserHeader = false;
+        auto ensureUserHeader = [&]
+        {
+            if (! addedUserHeader)
+            {
+                rootMenu->addSeparator();
+                rootMenu->addSectionHeader ("USER / PACKS");
+                addedUserHeader = true;
+            }
+        };
+
+        if (! rootFiles.isEmpty())
+        {
+            ensureUserHeader();
+            juce::PopupMenu customSub;
+            for (const auto& f : rootFiles)
+            {
+                const int id = nextId++;
+                const auto name = f.getFileNameWithoutExtension();
+                customSub.addItem (id, name);
+                PresetEntry e;
+                e.menuId      = id;
+                e.isFactory   = false;
+                e.bankName    = "Custom";
+                e.displayName = name;
+                e.file        = f;
+                presetEntries.push_back (e);
+            }
+            rootMenu->addSubMenu ("Custom", customSub);
+        }
+
         for (const auto& dir : orderedDirs)
         {
             juce::Array<juce::File> files;
@@ -4436,13 +4600,13 @@ void ShangriLabModernEditor::rebuildPresetMenu (const juce::String& selectPathOr
             files.sort();
             if (files.isEmpty()) continue;
 
-            presetBox.addSeparator();
-            presetBox.addSectionHeading (dir.getFileName().toUpperCase());
+            ensureUserHeader();
+            juce::PopupMenu bankSub;
             for (const auto& f : files)
             {
                 const int id = nextId++;
                 const auto name = f.getFileNameWithoutExtension();
-                presetBox.addItem ("[" + dir.getFileName() + "] " + name, id);
+                bankSub.addItem (id, name);
                 PresetEntry e;
                 e.menuId      = id;
                 e.isFactory   = false;
@@ -4451,6 +4615,7 @@ void ShangriLabModernEditor::rebuildPresetMenu (const juce::String& selectPathOr
                 e.file        = f;
                 presetEntries.push_back (e);
             }
+            rootMenu->addSubMenu (dir.getFileName(), bankSub);
         }
     }
 
@@ -4468,7 +4633,7 @@ void ShangriLabModernEditor::rebuildPresetMenu (const juce::String& selectPathOr
             }
         }
     }
-    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < factoryNames.size())
+    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < static_cast<int> (factoryDefs.size()))
         targetMenuId = selectFactoryIdx + 1;
 
     activePresetMenuId = targetMenuId;
@@ -4497,7 +4662,7 @@ void ShangriLabModernEditor::syncPresetBoxSelectionOnly (const juce::String& sel
             }
         }
     }
-    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < 19)
+    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < 26)
         targetMenuId = selectFactoryIdx + 1;
 
     activePresetMenuId = targetMenuId;
@@ -4880,18 +5045,18 @@ void ShangriLabModernEditor::layoutControls()
 
     presetLbl.setBounds     (26,  73, 46,  22);
     prevPresetBtn.setBounds (74,  73, 22,  22);
-    presetBox.setBounds     (98,  73, 268, 22);
-    nextPresetBtn.setBounds (368, 73, 22,  22);
-    presetMenuBtn.setBounds (394, 73, 44,  22);
+    presetBox.setBounds     (98,  73, 216, 22);
+    nextPresetBtn.setBounds (316, 73, 22,  22);
+    presetMenuBtn.setBounds (342, 73, 44,  22);
 
-    abABtn.setBounds        (452, 73, 24,  22);
-    abBBtn.setBounds        (478, 73, 24,  22);
-    abCopyBtn.setBounds     (504, 73, 36,  22);
+    abABtn.setBounds        (402, 73, 24,  22);
+    abBBtn.setBounds        (428, 73, 24,  22);
+    abCopyBtn.setBounds     (454, 73, 36,  22);
 
-    snapCenterBtn.setBounds (558, 73, 102, 22);
-    link34Btn.setBounds     (666, 73, 80,  22);
-    centerSelBtn.setBounds  (752, 73, 90,  22);
-    rackStageBtn.setBounds  (558, 73, 196, 22);
+    snapCenterBtn.setBounds (518, 73, 104, 22);
+    link34Btn.setBounds     (628, 73, 82,  22);
+    centerSelBtn.setBounds  (716, 73, 92,  22);
+    rackStageBtn.setBounds  (518, 73, 196, 22);
 
     hqModeBtn.setBounds     (872,  73, 132, 22);
     tipsBtn.setBounds       (1012, 73, 66,  22);
