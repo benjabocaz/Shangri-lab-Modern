@@ -2527,7 +2527,7 @@ private:
 //==============================================================================
 // ModernSurgicalEQ v2.4 — 7 Consolas (3 Modernas + 4 Clasicas de Studios!)
 // 0: Modern Surgical (Pro) | 1: Modern Mastering | 2: Pop Air EQ
-// 3: Neve 1073 | 4: Pultec EQP-1A | 5: API 550A | 6: SSL 4000E
+// 3: El British 73 | 4: El Gringo NY | 5: El Gringo 55 | 6: El Pulcro
 //==============================================================================
 class ModernSurgicalEQ
 {
@@ -2557,19 +2557,19 @@ public:
             { 40.0f,  60.0f, 110.0f, 180.0f, 250.0f }, // 0: Modern Surgical (Pro)
             { 30.0f,  55.0f, 100.0f, 160.0f, 240.0f }, // 1: Modern Mastering
             { 45.0f,  75.0f, 110.0f, 180.0f, 260.0f }, // 2: Pop Air EQ
-            { 35.0f,  60.0f, 110.0f, 220.0f, 300.0f }, // 3: Neve 1073
-            { 20.0f,  30.0f,  60.0f, 100.0f, 160.0f }, // 4: Pultec EQP-1A
-            { 50.0f, 100.0f, 200.0f, 300.0f, 400.0f }, // 5: API 550A
-            { 40.0f,  80.0f, 140.0f, 240.0f, 400.0f }  // 6: SSL 4000E
+            { 35.0f,  60.0f, 110.0f, 220.0f, 300.0f }, // 3: El British 73
+            { 20.0f,  30.0f,  60.0f, 100.0f, 160.0f }, // 4: El Gringo NY
+            { 50.0f, 100.0f, 200.0f, 300.0f, 400.0f }, // 5: El Gringo 55
+            { 40.0f,  80.0f, 140.0f, 240.0f, 400.0f }  // 6: El Pulcro
         }};
         static constexpr std::array<std::array<float, 5>, 7> midFreqTable {{
             { 350.0f, 700.0f, 1600.0f, 3200.0f, 4800.0f }, // 0: Modern Surgical (Pro)
             { 250.0f, 600.0f, 1400.0f, 2800.0f, 5000.0f }, // 1: Modern Mastering
             { 320.0f, 750.0f, 1800.0f, 3500.0f, 5500.0f }, // 2: Pop Air EQ
-            { 360.0f, 700.0f, 1600.0f, 3200.0f, 4800.0f }, // 3: Neve 1073
-            { 200.0f, 300.0f,  500.0f,  700.0f, 1500.0f }, // 4: Pultec EQP-1A
-            { 400.0f, 800.0f, 1500.0f, 3000.0f, 5000.0f }, // 5: API 550A
-            { 350.0f, 800.0f, 1800.0f, 3500.0f, 6000.0f }  // 6: SSL 4000E
+            { 360.0f, 700.0f, 1600.0f, 3200.0f, 4800.0f }, // 3: El British 73
+            { 200.0f, 300.0f,  500.0f,  700.0f, 1500.0f }, // 4: El Gringo NY
+            { 400.0f, 800.0f, 1500.0f, 3000.0f, 5000.0f }, // 5: El Gringo 55
+            { 350.0f, 800.0f, 1800.0f, 3500.0f, 6000.0f }  // 6: El Pulcro
         }};
 
         const int model = std::clamp (eqModel, 0, 6);
@@ -2603,13 +2603,13 @@ public:
                 dipBand.setBell (fLow * 2.20f, -lowDb * 0.34f, 1.15f);
             mid.setBell (fMid, midDb, 0.92f);
         }
-        else if (model == 3) // Neve 1073 (Studios)
+        else if (model == 3) // El British 73 (Studios)
         {
             charLow.setLowShelf (105.0f, 0.50f, 0.65f);
             low.setLowShelf     (fLow, lowDb, 0.56f);
             mid.setBell         (fMid, midDb, 0.72f + std::abs (midDb) * 0.025f);
         }
-        else if (model == 4) // Pultec EQP-1A (Studios)
+        else if (model == 4) // El Gringo NY (Studios)
         {
             charLow.setLowShelf (68.0f, 0.45f, 0.60f);
             low.setLowShelf     (fLow, lowDb * 1.10f, 0.54f);
@@ -2617,7 +2617,7 @@ public:
                 dipBand.setBell (fLow * 2.35f, -lowDb * 0.46f, 1.05f);
             mid.setBell (fMid, midDb, 0.56f);
         }
-        else if (model == 5) // API 550A (Studios — Proportional Q)
+        else if (model == 5) // El Gringo 55 (Studios — Proportional Q)
         {
             charLow.setLowShelf (44.0f, -0.35f, 0.72f);
             const float lowQ = 0.72f + std::abs (lowDb) * 0.068f;
@@ -2625,7 +2625,7 @@ public:
             low.setLowShelf (fLow, lowDb, lowQ);
             mid.setBell     (fMid, midDb, midQ);
         }
-        else // 6: SSL 4000E (Studios)
+        else // 6: El Pulcro (Studios)
         {
             const float lowQ = 0.80f + std::abs (lowDb) * 0.040f;
             const float midQ = 0.85f + std::abs (midDb) * 0.150f;
@@ -2683,10 +2683,10 @@ public:
             { 6000.0f, 10000.0f, 12000.0f, 16000.0f, 20000.0f }, // 0: Modern Surgical (Pro)
             { 8000.0f, 10000.0f, 12000.0f, 16000.0f, 20000.0f }, // 1: Modern Mastering
             { 6000.0f,  8000.0f, 12000.0f, 16000.0f, 20000.0f }, // 2: Pop Air EQ
-            { 8000.0f, 10000.0f, 12000.0f, 16000.0f, 20000.0f }, // 3: Neve 1073
-            { 3000.0f,  5000.0f,  8000.0f, 12000.0f, 16000.0f }, // 4: Pultec EQP-1A
-            { 5000.0f,  7000.0f, 10000.0f, 12500.0f, 15000.0f }, // 5: API 550A
-            { 6000.0f,  9000.0f, 12000.0f, 15000.0f, 18000.0f }  // 6: SSL 4000E
+            { 8000.0f, 10000.0f, 12000.0f, 16000.0f, 20000.0f }, // 3: El British 73
+            { 3000.0f,  5000.0f,  8000.0f, 12000.0f, 16000.0f }, // 4: El Gringo NY
+            { 5000.0f,  7000.0f, 10000.0f, 12500.0f, 15000.0f }, // 5: El Gringo 55
+            { 6000.0f,  9000.0f, 12000.0f, 15000.0f, 18000.0f }  // 6: El Pulcro
         }};
 
         const int model = std::clamp (eqModel, 0, 6);
@@ -2701,24 +2701,24 @@ public:
             high.setHighShelf (fHigh, highDb, 0.48f);
         else if (model == 2) // Pop Air EQ
             high.setHighShelf (fHigh * 0.85f, highDb * 1.10f, 0.52f);
-        else if (model == 3) // Neve 1073
+        else if (model == 3) // El British 73
         {
             charHigh.setHighShelf (16500.0f, -0.55f, 0.70f);
             high.setHighShelf     (fHigh, highDb, 0.58f);
         }
-        else if (model == 4) // Pultec EQP-1A
+        else if (model == 4) // El Gringo NY
         {
             charHigh.setBell (12500.0f, 0.40f, 0.62f);
             high.setBell     (fHigh, highDb * 1.06f, 0.62f);
             if (highDb > 0.5f)
                 highSoften.setHighShelf (17500.0f, -highDb * 0.14f, 0.70f);
         }
-        else if (model == 5) // API 550A
+        else if (model == 5) // El Gringo 55
         {
             const float highQ = 0.70f + std::abs (highDb) * 0.062f;
             high.setHighShelf (fHigh, highDb, highQ);
         }
-        else // 6: SSL 4000E
+        else // 6: El Pulcro
         {
             const float highQ = 0.76f + std::abs (highDb) * 0.045f;
             high.setHighShelf (fHigh, highDb, highQ);
@@ -2824,7 +2824,7 @@ private:
 
 //==============================================================================
 // ModernDynamicsStage (Bloques en registros CPU + Auto-Gain RMS inteligente)
-// 0: OTT (3-Band Up/Down) | 1: Multipressor (3-Band Clean) | 2: Modern VCA (SSL Bus)
+// 0: OTT (3-Band Up/Down) | 1: Multipressor (3-Band Clean) | 2: Modern VCA (Bus Glue)
 //==============================================================================
 class ModernDynamicsStage
 {
