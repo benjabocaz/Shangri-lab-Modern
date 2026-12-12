@@ -2907,20 +2907,22 @@ public:
         const bool doSc   = scFilterOn;
         const float dryMix = 1.0f - wetMix;
         constexpr float kneeDb = 6.0f;
+        // Rampa suave a 0.00 dB: en THRESHOLD = 0.0 dB (Blank Canvas) OTT y Multipressor quedan 100% neutros!
+        const float compEngage = std::clamp (-threshDb / 2.5f, 0.0f, 1.0f);
 
         std::array<float, 3> downTh {}, upTh {}, downSlope {}, baseMakeup {};
         for (size_t b = 0; b < 3; ++b)
         {
             const bool lowVocalFocus = (b == 0 && doSc);
-            downTh[b] = threshDb + bandTrimDb[b] + (lowVocalFocus ? 4.0f : 0.0f);
+            downTh[b] = threshDb + bandTrimDb[b] * compEngage + (lowVocalFocus ? 4.0f : 0.0f);
             upTh[b]   = downTh[b] - 10.0f;
             const float ratio = isOtt ? (lowVocalFocus ? 2.8f : 4.5f) : (lowVocalFocus ? 2.0f : 2.8f);
-            downSlope[b] = 1.0f - 1.0f / ratio;
+            downSlope[b] = (1.0f - 1.0f / ratio) * compEngage;
             float mk = isOtt
                 ? std::clamp ((-downTh[b] - 8.0f) * 0.38f, 0.0f, 10.0f)
                 : std::clamp ((-downTh[b] - 8.0f) * 0.32f, 0.0f,  8.5f);
             if (lowVocalFocus) mk *= 0.60f;
-            baseMakeup[b] = mk;
+            baseMakeup[b] = mk * compEngage;
         }
 
         float lPreRms  = preRmsSq;
@@ -2937,6 +2939,10 @@ public:
             float lowR = 0.0f, midR = 0.0f, hiR = 0.0f;
             xover.processSample (0, inL, lowL, midL, hiL);
             xover.processSample (1, inR, lowR, midR, hiR);
+
+            // Senal DRY alineada en fase con el crossover LR2 (0.00 dB plano en cualquier valor de MIX!)
+            const float dryAlignedL = lowL - midL + hiL;
+            const float dryAlignedR = lowR - midR + hiR;
 
             float bL[3] { lowL, midL, hiL };
             float bR[3] { lowR, midR, hiR };
@@ -2964,11 +2970,11 @@ public:
                     if (over > 0.0f)
                         gainDeltaDb -= over * dSl;
 
-                    if (doUp && db < uTh && db > -56.0f)
+                    if (doUp && compEngage > 0.001f && db < uTh && db > -56.0f)
                     {
                         const float under = uTh - db;
                         const float noiseGate = std::clamp ((db + 56.0f) * 0.10f, 0.0f, 1.0f);
-                        gainDeltaDb += std::min (under * 0.42f, maxUp) * noiseGate;
+                        gainDeltaDb += std::min (under * 0.42f, maxUp) * noiseGate * compEngage;
                     }
 
                     return gainDeltaDb + bMk;
@@ -3019,13 +3025,17 @@ public:
             float compL = bL[0] - bL[1] + bL[2];
             float compR = bR[0] - bR[1] + bR[2];
 
-            const float inEnergy   = 0.5f * (inL * inL + inR * inR);
+            const float inEnergy   = 0.5f * (dryAlignedL * dryAlignedL + dryAlignedR * dryAlignedR);
             const float postEnergy = 0.5f * (compL * compL + compR * compR);
             lPreRms  += agcRmsCoeff * (inEnergy   - lPreRms);
             lPostRms += agcRmsCoeff * (postEnergy - lPostRms);
 
             const float preRms = std::sqrt (std::max (0.0f, lPreRms));
-            if (preRms > 0.0063f)
+            if (compEngage <= 0.001f)
+            {
+                lTrimDb += agcSmCoeff * (0.0f - lTrimDb);
+            }
+            else if (preRms > 0.0063f)
             {
                 const float postRms  = std::sqrt (std::max (0.0f, lPostRms));
                 const float ratioDb  = AnalogDspFast::fastGainToDb ((preRms + 1.0e-6f) / (postRms + 1.0e-6f));
@@ -3034,8 +3044,8 @@ public:
             }
 
             const float trimLin = AnalogDspFast::fastDbToGain (lTrimDb);
-            L[i] = inL * dryMix + (compL * trimLin) * wetMix;
-            R[i] = inR * dryMix + (compR * trimLin) * wetMix;
+            L[i] = dryAlignedL * dryMix + (compL * trimLin) * wetMix;
+            R[i] = dryAlignedR * dryMix + (compR * trimLin) * wetMix;
 
             if (maxBandGr > maxGr) maxGr = maxBandGr;
         }
