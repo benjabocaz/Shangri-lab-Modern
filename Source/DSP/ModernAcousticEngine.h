@@ -3193,7 +3193,7 @@ public:
                     {
                         float dL = 0.0f, dR = 0.0f;
                         mic2Dimension.processStereo (srcL, srcR, cfg.micX[1], smMicY[1], pairW, doPhaseSafe, dL, dR);
-                        const float g = smGain[1] * 1.13f; // +3 dB makeup vs modos de sala
+                        const float g = smGain[1] * 0.80f;
                         if (doMic2Eq)
                         {
                             mic2BufL[k] = dL * g;
@@ -3311,24 +3311,24 @@ public:
                         if (doMic3Eq || doMic4Eq)
                         {
                             mic3Buf[k]   = shift3Active ? sh3 : 0.0f;
-                            mic3PanLG[k] = shift3Active ? (smPanL[2] * smGain[2] * 1.05f) : 0.0f;
-                            mic3PanRG[k] = shift3Active ? (smPanR[2] * smGain[2] * 1.05f) : 0.0f;
+                            mic3PanLG[k] = shift3Active ? (smPanL[2] * smGain[2] * 0.74f) : 0.0f;
+                            mic3PanRG[k] = shift3Active ? (smPanR[2] * smGain[2] * 0.74f) : 0.0f;
                             mic4Buf[k]   = shift4Active ? sh4 : 0.0f;
-                            mic4PanLG[k] = shift4Active ? (smPanL[3] * smGain[3] * 1.05f) : 0.0f;
-                            mic4PanRG[k] = shift4Active ? (smPanR[3] * smGain[3] * 1.05f) : 0.0f;
+                            mic4PanLG[k] = shift4Active ? (smPanL[3] * smGain[3] * 0.74f) : 0.0f;
+                            mic4PanRG[k] = shift4Active ? (smPanR[3] * smGain[3] * 0.74f) : 0.0f;
                         }
                         else
                         {
                             float sL = 0.0f, sR = 0.0f;
                             if (shift3Active)
                             {
-                                const float g3 = smGain[2] * 1.05f; // +3 dB makeup vs modos de sala
+                                const float g3 = smGain[2] * 0.74f;
                                 sL += sh3 * smPanL[2] * g3;
                                 sR += sh3 * smPanR[2] * g3;
                             }
                             if (shift4Active)
                             {
-                                const float g4 = smGain[3] * 1.05f; // +3 dB makeup vs modos de sala
+                                const float g4 = smGain[3] * 0.74f;
                                 sL += sh4 * smPanL[3] * g4;
                                 sR += sh4 * smPanR[3] * g4;
                             }
