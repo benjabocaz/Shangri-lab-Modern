@@ -9,23 +9,6 @@
 class ShangriLabModernProcessor : public juce::AudioProcessor
 {
 public:
-    enum MorphParamId : size_t
-    {
-        M_MotionRate = 0, M_MotionDepth,
-        M_PairSpread, M_RoomAttack, M_RoomAirTail, M_GlueDrive,
-        M_Mic1X, M_Mic1Y, M_Mic1Gain,
-        M_Mic2X, M_Mic2Y, M_Mic2Gain,
-        M_Mic3X, M_Mic3Y, M_Mic3Gain,
-        M_Mic4X, M_Mic4Y, M_Mic4Gain,
-        M_ChMix, M_ChDecay, M_ChPre, M_ChWidth,
-        M_EqHpf, M_EqLow, M_EqMid, M_EqHigh, M_EqAir, M_EqWeight,
-        M_Mic2Hpf, M_Mic2Low, M_Mic2Mid, M_Mic2High,
-        M_Mic3Hpf, M_Mic3Low, M_Mic3Mid, M_Mic3High,
-        M_Mic4Hpf, M_Mic4Low, M_Mic4Mid, M_Mic4High,
-        M_CompThresh, M_CompMix, M_ParCompAmt, M_PulseDepth,
-        kNumMorphParams
-    };
-
     ShangriLabModernProcessor();
     ~ShangriLabModernProcessor() override = default;
 
@@ -57,7 +40,6 @@ public:
 
     float getOutputVuDb() const    { return outputVuDb.load (std::memory_order_relaxed); }
     float getCompGrDb() const      { return consoleChain.getMainCompGrDb(); }
-    float getLiveMorphPos() const  { return liveMorphPosAtomic.load (std::memory_order_relaxed); }
     float getPulseBarPhase() const { return pulseBarPhaseAtomic.load (std::memory_order_relaxed); }
     bool  isPulseActive() const    { return pulseActiveAtomic.load (std::memory_order_relaxed); }
 
@@ -71,17 +53,12 @@ public:
     bool isMonoCheck() const noexcept      { return monoCheckAtomic.load (std::memory_order_relaxed); }
 
     // Undo / Redo interno
-    bool canUndo() const noexcept { return undoManager.canUndo(); }
-    bool canRedo() const noexcept { return undoManager.canRedo(); }
-    void performUndo();
-    void performRedo();
     void beginUndoTransaction (const juce::String& name = {}) { undoManager.beginNewTransaction (name); }
 
-    // Comparador A / B + MORPH (VERSE <-> CHORUS)
+    // Comparador A / B en memoria (0% CPU)
     int  getActiveAbSlot() const noexcept { return activeAbSlot; }
     void selectAbSlot (int slotIdx);
     void copyActiveAbToOther();
-    void syncActiveMorphSnapshotFromLive();
 
     // Gestor de Presets y Packs (.shpreset en ~/Library/Audio/Presets/Ben Bocaz Audio/Shangri-Lab Moderna)
     static juce::File getPresetsRootFolder();
@@ -100,14 +77,6 @@ private:
         return ptr != nullptr ? ptr->load (std::memory_order_relaxed) : 0.0f;
     }
 
-    inline float getMorphed (MorphParamId id) const noexcept
-    {
-        return effectiveMorphVals[static_cast<size_t> (id)];
-    }
-
-    void captureLiveToMorphSlot (int slotIdx) noexcept;
-    void captureValueTreeToMorphSlot (const juce::ValueTree& vt, int slotIdx) noexcept;
-    void updateMorphInterpolation (int numSamples, double hostBpm) noexcept;
 
     void updateFiltersAndChain (bool force = false);
     void processSourceVoicingStage (juce::AudioBuffer<float>& buffer, bool roomOn);
@@ -138,7 +107,6 @@ private:
     juce::SmoothedValue<float> smoothedOutGain { 1.0f };
 
     std::atomic<float> outputVuDb          { -60.0f };
-    std::atomic<float> liveMorphPosAtomic  { 0.0f };
     std::atomic<float> pulseBarPhaseAtomic { 0.0f };
     std::atomic<bool>  pulseActiveAtomic   { false };
     std::atomic<std::uint8_t> soloMask     { 0 };
@@ -146,17 +114,9 @@ private:
     std::atomic<std::uint32_t> stateRevision { 0 };
     std::atomic<bool> needsFilterRefresh   { false };
 
-    // A/B + MORPH lock-free snapshots
     std::array<juce::ValueTree, 2> abSlots;
-    std::array<std::atomic<float>, kNumMorphParams> morphSnapA {};
-    std::array<std::atomic<float>, kNumMorphParams> morphSnapB {};
-    std::array<float, kNumMorphParams> effectiveMorphVals {};
-    std::array<std::atomic<float>*, kNumMorphParams> morphParamPtrs {};
-    std::atomic<bool> morphSnapshotsReady { false };
-    std::atomic<int>  activeAbSlotAtomic  { 0 };
     int  activeAbSlot = 0;
     bool abInitialized = false;
-    float curMorphPos = 0.0f;
     double freePulsePhase = 0.0;
 
     // Punteros cacheados de APVTS (cero busquedas de strings en el hilo de audio)
@@ -165,9 +125,6 @@ private:
     std::atomic<float>* pPhaseAlign = nullptr;
     std::atomic<float>* pPhaseInvert = nullptr;
     std::atomic<float>* pHqMode = nullptr;
-
-    std::atomic<float>* pMorphAmount = nullptr;
-    std::atomic<float>* pMorphGlide = nullptr;
 
     std::atomic<float>* pMotionOn = nullptr;
     std::atomic<float>* pMotionRouting = nullptr;
