@@ -1639,120 +1639,6 @@ void ModernVuMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-// ModernMorphBar (Barra VERSE A <-> CHORUS B con degradado + cursor en vivo)
-//==============================================================================
-ModernMorphBar::ModernMorphBar (ShangriLabModernProcessor& proc) : processor (proc)
-{
-    setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    setTooltip ("Morph A (Verse) <-> B (Chorus): Drag, double-click, or automate in DAW");
-    if (auto* p = proc.apvts.getParameter ("morphAmount"))
-    {
-        morphAtt = std::make_unique<juce::ParameterAttachment> (*p, [this] (float v)
-        {
-            targetVal = std::clamp (v, 0.0f, 1.0f);
-            repaint();
-        }, proc.apvts.undoManager);
-        morphAtt->sendInitialUpdate();
-    }
-    displayedVal = targetVal;
-    startTimerHz (24);
-}
-
-void ModernMorphBar::timerCallback()
-{
-    if (! isShowing()) return;
-    const float live = std::clamp (processor.getLiveMorphPos(), 0.0f, 1.0f);
-    displayedVal = live;
-    if (std::abs (displayedVal - lastPaintedVal) > 0.002f)
-    {
-        lastPaintedVal = displayedVal;
-        repaint();
-    }
-}
-
-void ModernMorphBar::paint (juce::Graphics& g)
-{
-    auto area = getLocalBounds().toFloat().reduced (0.5f);
-    const float pct = std::clamp (displayedVal, 0.0f, 1.0f);
-
-    const juce::Colour borderCol = (pct > 0.85f) ? juce::Colour (0xfff2a640)
-                                 : ((pct < 0.15f) ? juce::Colour (0xff48aef7) : juce::Colour (0xff82a8c6));
-    g.setColour (juce::Colour (0xff10151d));
-    g.fillRoundedRectangle (area, 4.0f);
-
-    auto inner = area.reduced (2.5f);
-    const float fillW = inner.getWidth() * pct;
-    if (fillW > 1.0f)
-    {
-        juce::ColourGradient grad (juce::Colour (0xff2a88da), inner.getX(), inner.getCentreY(),
-                                   juce::Colour (0xffe8982a), inner.getRight(), inner.getCentreY(), false);
-        g.setGradientFill (grad);
-        g.fillRoundedRectangle (inner.withWidth (fillW), 2.5f);
-    }
-
-    // Playhead cursor blanco nitido
-    const float hx = inner.getX() + inner.getWidth() * pct;
-    g.setColour (juce::Colours::white.withAlpha (0.95f));
-    g.drawLine (hx, area.getY() + 1.5f, hx, area.getBottom() - 1.5f, 1.8f);
-
-    // Micro-capsula oscura centrada para legibilidad 100% sobre el degradado
-    const int pctInt = static_cast<int> (std::round (pct * 100.0f));
-    const juce::String txt = (pctInt <= 0) ? "VERSE (0%)"
-                           : ((pctInt >= 100) ? "CHORUS (100%)" : ("MORPH " + juce::String (pctInt) + "%"));
-    auto pill = juce::Rectangle<float> (area.getCentreX() - 36.0f, area.getCentreY() - 6.5f, 72.0f, 13.0f);
-    g.setColour (juce::Colour (0xff0e131b).withAlpha (0.86f));
-    g.fillRoundedRectangle (pill, 2.5f);
-
-    g.setColour (juce::Colour (0xfff4faff));
-    g.setFont (juce::Font (juce::FontOptions (7.6f).withStyle ("Bold")));
-    g.drawText (txt, pill, juce::Justification::centred);
-
-    g.setColour (borderCol);
-    g.drawRoundedRectangle (area, 4.0f, 1.15f);
-}
-
-void ModernMorphBar::setFromX (float x)
-{
-    if (! morphAtt) return;
-    const float innerW = std::max (1.0f, static_cast<float> (getWidth()) - 6.0f);
-    const float norm = std::clamp ((x - 3.0f) / innerW, 0.0f, 1.0f);
-    morphAtt->setValueAsPartOfGesture (norm);
-}
-
-void ModernMorphBar::mouseDown (const juce::MouseEvent& e)
-{
-    if (! morphAtt) return;
-    isDragging = true;
-    morphAtt->beginGesture();
-    setFromX (e.position.x);
-}
-
-void ModernMorphBar::mouseDrag (const juce::MouseEvent& e)
-{
-    if (isDragging) setFromX (e.position.x);
-}
-
-void ModernMorphBar::mouseUp (const juce::MouseEvent&)
-{
-    if (isDragging && morphAtt) morphAtt->endGesture();
-    isDragging = false;
-}
-
-void ModernMorphBar::mouseDoubleClick (const juce::MouseEvent&)
-{
-    if (! morphAtt) return;
-    const float next = (targetVal < 0.5f) ? 1.0f : 0.0f;
-    morphAtt->setValueAsCompleteGesture (next);
-}
-
-void ModernMorphBar::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
-{
-    if (! morphAtt || std::abs (wheel.deltaY) < 1e-4f) return;
-    const float next = std::clamp (targetVal + (wheel.deltaY > 0.0f ? 0.05f : -0.05f), 0.0f, 1.0f);
-    morphAtt->setValueAsCompleteGesture (next);
-}
-
-//==============================================================================
 // ModernPulseScope (Visor en vivo GROOVE / PULSE clavado al BPM)
 //==============================================================================
 ModernPulseScope::ModernPulseScope (ShangriLabModernProcessor& proc) : processor (proc)
@@ -3133,7 +3019,7 @@ void Modern4MicStagePad::updateStandFromBasePoint (int idx, juce::Point<float> t
 //==============================================================================
 ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p), vuMeter (p), roomPad (p),
-      morphBar (p), pulseScope (p),
+      pulseScope (p),
       eqHpfKnob      (p.apvts),
       eqLowDualKnob  (p.apvts, "LOW",  "Hz", "eqLow",  "eqLowFreq",  { "40", "60", "110", "180", "250" }),
       eqMidDualKnob  (p.apvts, "MID",  "Hz", "eqMid",  "eqMidFreq",  { "350", "700", "1.6k", "3.2k", "4.8k" }),
@@ -3159,7 +3045,6 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     pDelaySync    = audioProcessor.apvts.getRawParameterValue ("delaySync");
     pMic2DimMode  = audioProcessor.apvts.getRawParameterValue ("mic2DimMode");
     pFarShiftMode = audioProcessor.apvts.getRawParameterValue ("farShiftMode");
-    pMorphGlide   = audioProcessor.apvts.getRawParameterValue ("morphGlide");
     pEqAir        = audioProcessor.apvts.getRawParameterValue ("eqAir");
     pEqWeight     = audioProcessor.apvts.getRawParameterValue ("eqWeight");
 
@@ -3204,35 +3089,12 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
 
     abABtn.setClickingTogglesState (false);
     abBBtn.setClickingTogglesState (false);
-    abBBtn.getProperties().set ("amberAbBtn", true);
     abABtn.onClick    = [this] { audioProcessor.selectAbSlot (0); updateAbButtonsUI(); };
     abBBtn.onClick    = [this] { audioProcessor.selectAbSlot (1); updateAbButtonsUI(); };
     abCopyBtn.onClick = [this] { audioProcessor.copyActiveAbToOther(); updateAbButtonsUI(); };
     canvasRoot.addAndMakeVisible (abABtn);
-    canvasRoot.addAndMakeVisible (morphBar);
     canvasRoot.addAndMakeVisible (abBBtn);
     canvasRoot.addAndMakeVisible (abCopyBtn);
-
-    morphGlideBtn.getProperties().set ("amberLedBtn", true);
-    morphGlideBtn.setTooltip ("Morph Glide Time when switching A <-> B (INST / 0.3s / 1 BAR / 2 BAR synced to BPM)");
-    morphGlideBtn.onClick = [this]
-    {
-        if (auto* pg = audioProcessor.apvts.getParameter ("morphGlide"))
-        {
-            const int cur  = pMorphGlide != nullptr ? static_cast<int> (std::round (pMorphGlide->load (std::memory_order_relaxed))) : 2;
-            const int next = (cur + 1) % 4;
-            pg->beginChangeGesture();
-            pg->setValueNotifyingHost (pg->convertTo0to1 (static_cast<float> (next)));
-            pg->endChangeGesture();
-            updateMorphGlideButtonText (next);
-        }
-    };
-    canvasRoot.addAndMakeVisible (morphGlideBtn);
-
-    undoBtn.onClick = [this] { audioProcessor.performUndo(); updateUndoRedoButtonsUI(); };
-    redoBtn.onClick = [this] { audioProcessor.performRedo(); updateUndoRedoButtonsUI(); };
-    canvasRoot.addAndMakeVisible (undoBtn);
-    canvasRoot.addAndMakeVisible (redoBtn);
 
     const bool savedMono = static_cast<bool> (audioProcessor.apvts.state.getProperty ("monoCheck", false));
     monoCheckBtn.setToggleState (savedMono, juce::dontSendNotification);
@@ -3409,8 +3271,8 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     setupCombo (preampBox,      { "EP-1 Glue + Low Rec", "EP-1 Glue", "Modern Clean", "Sub-Harmonic Bass" }, preampLbl, "PREAMP & GLUE", true);
     setupCombo (chamberBox,     { "Digital Delay Sync", "Ping-Pong Clean", "Modern Plate", "Glass Hall", "Custom WAV IR", "Delay + Reverb" }, chamberLbl, "DELAY / CHAMBER", true);
     setupCombo (pulsePatternBox,{ "Pump 1/4 (Sidechain)", "Pulse 1/8 (Modern)", "Gate 1/16 (Chop)", "Reverse Swell 1/2" }, pulsePatternLbl, "PATTERN (BPM LOCK)", true);
-    setupCombo (eqTypeBox,      { "Modern Surgical (Pro)", "Modern Mastering", "Pop Air EQ", "Neve 1073", "Pultec EQP-1A", "API 550A", "SSL 4000E" }, eqTypeLbl, "EQ MODEL", true);
-    setupCombo (compBox,        { "OTT (3-Band Up/Down)", "Multipressor (3-Band)", "Modern VCA (SSL Bus)" }, compLbl, "COMP MODEL", true);
+    setupCombo (eqTypeBox,      { "Modern Surgical (Pro)", "Modern Mastering", "Pop Air EQ", "El British 73", "El Gringo NY", "El Gringo 55", "El Pulcro" }, eqTypeLbl, "EQ MODEL", true);
+    setupCombo (compBox,        { "OTT (3-Band Up/Down)", "Multipressor (3-Band)", "Modern VCA (Bus Glue)" }, compLbl, "COMP MODEL", true);
     setupCombo (parRouteBox,    { "All Bus", "Stage Mics", "Delay / Ch", "Close Mic" }, parRouteLbl, "PAR ROUTE", true);
 
     eqSlotMainBtn.onClick = [this] { setActiveEqSlot (0); };
@@ -3671,11 +3533,9 @@ ShangriLabModernEditor::ShangriLabModernEditor (ShangriLabModernProcessor& p)
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
     updateStandModeLabels (pMic2DimMode != nullptr && pMic2DimMode->load (std::memory_order_relaxed) >= 0.5f,
                            pFarShiftMode != nullptr ? static_cast<int> (std::round (pFarShiftMode->load (std::memory_order_relaxed))) : 1);
-    updateMorphGlideButtonText (pMorphGlide != nullptr ? static_cast<int> (std::round (pMorphGlide->load (std::memory_order_relaxed))) : 2);
     updateRightRackLabels (pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 0,
                            pDelaySync != nullptr && pDelaySync->load (std::memory_order_relaxed) >= 0.5f);
     updateAbButtonsUI();
-    updateUndoRedoButtonsUI();
     updateViewModeButtonsUI();
     updateRackStageStatusUI();
     lastStateRevision = audioProcessor.getStateRevision();
@@ -3738,13 +3598,18 @@ void ShangriLabModernEditor::syncUiPrefsFromState()
     const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
     syncPresetBoxSelectionOnly (savedPresetPath, savedPreset);
     updateAbButtonsUI();
-    updateUndoRedoButtonsUI();
 }
 
 void ShangriLabModernEditor::timerCallback()
 {
     if (! isShowing())
         return;
+
+    if (viewSwitchGraceTicks > 0)
+    {
+        if (--viewSwitchGraceTicks == 0)
+            resized();
+    }
 
     if (uiScaleDirty && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
     {
@@ -3801,10 +3666,6 @@ void ShangriLabModernEditor::timerCallback()
     if (dimState != lastMic2DimState || fmState != lastFarModeState)
         updateStandModeLabels (dimState, fmState);
 
-    const int glIdx = pMorphGlide != nullptr ? std::clamp (static_cast<int> (std::round (pMorphGlide->load (std::memory_order_relaxed))), 0, 3) : 2;
-    if (glIdx != lastMorphGlideIdx)
-        updateMorphGlideButtonText (glIdx);
-
     const float curAir = pEqAir    != nullptr ? pEqAir->load (std::memory_order_relaxed)    : 0.0f;
     const float curWgt = pEqWeight != nullptr ? pEqWeight->load (std::memory_order_relaxed) : 0.0f;
     airTabBtn.setModuleActive    (curAir > 0.005f);
@@ -3815,9 +3676,6 @@ void ShangriLabModernEditor::timerCallback()
     const bool syncState = pDelaySync != nullptr && (pDelaySync->load (std::memory_order_relaxed) >= 0.5f);
     if (chIdx != lastChamberTypeIdx || syncState != lastDelaySyncState)
         updateRightRackLabels (chIdx, syncState);
-
-    if (audioProcessor.canUndo() != lastCanUndo || audioProcessor.canRedo() != lastCanRedo)
-        updateUndoRedoButtonsUI();
 
     if (audioProcessor.getActiveAbSlot() != lastAbSlotUi)
         updateAbButtonsUI();
@@ -3893,37 +3751,6 @@ void ShangriLabModernEditor::updateStandModeLabels (bool mic2Dim, int farMode)
     roomPad.invalidateStage();
 }
 
-void ShangriLabModernEditor::updateMorphGlideButtonText (int glideIdx)
-{
-    lastMorphGlideIdx = std::clamp (glideIdx, 0, 3);
-    static constexpr std::array<const char*, 4> names { "  INST", "  0.3s", "  1 BAR", "  2 BAR" };
-    morphGlideBtn.setButtonText (names[static_cast<size_t> (lastMorphGlideIdx)]);
-    morphGlideBtn.getProperties().set ("isInstantGlide", lastMorphGlideIdx == 0);
-    morphGlideBtn.repaint();
-}
-
-void ShangriLabModernEditor::setActiveAirWeightTab (bool showWeight)
-{
-    showingWeightKnob = showWeight;
-    airTabBtn.setSelected (! showWeight);
-    weightTabBtn.setSelected (showWeight);
-
-    eqAirAtt.reset();
-    eqAirAtt = std::make_unique<SliderAtt> (audioProcessor.apvts,
-                                            showWeight ? "eqWeight" : "eqAir",
-                                            eqAirSlider);
-    eqAirSlider.getProperties().set ("amberKnob", showWeight);
-    eqAirLbl.setText (showWeight ? "SUB WEIGHT" : "FRESH AIR (2x)", juce::dontSendNotification);
-    eqAirLbl.setColour (juce::Label::textColourId, showWeight ? juce::Colour (0xff74400a) : juce::Colour (0xff0c4c8c));
-    eqAirSlider.repaint();
-}
-
-void ShangriLabModernEditor::updateHqModeButtonText()
-{
-    lastHqBtnState = hqModeBtn.getToggleState();
-    hqModeBtn.setButtonText (lastHqBtnState ? "MIXING 2x HQ" : "TRACKING 0ms");
-}
-
 void ShangriLabModernEditor::updateRightRackLabels (int chamberIdx, bool syncOn)
 {
     lastChamberTypeIdx = std::clamp (chamberIdx, 0, 5);
@@ -3993,22 +3820,22 @@ void ShangriLabModernEditor::updateEqFreqLabelsForModel (int eqModelIdx)
             eqMidDualKnob.setFreqLabels  ({ "320", "750", "1.8k", "3.5k", "5.5k" });
             eqHighDualKnob.setFreqLabels ({ "6k", "8k", "12k", "16k", "20k" });
             break;
-        case 3: // Neve 1073 (Studios)
+        case 3: // El British 73
             eqLowDualKnob.setFreqLabels  ({ "35", "60", "110", "220", "300" });
             eqMidDualKnob.setFreqLabels  ({ "360", "700", "1.6k", "3.2k", "4.8k" });
             eqHighDualKnob.setFreqLabels ({ "8k", "10k", "12k", "16k", "20k" });
             break;
-        case 4: // Pultec EQP-1A (Studios)
+        case 4: // El Gringo NY
             eqLowDualKnob.setFreqLabels  ({ "20", "30", "60", "100", "160" });
             eqMidDualKnob.setFreqLabels  ({ "200", "300", "500", "700", "1.5k" });
             eqHighDualKnob.setFreqLabels ({ "3k", "5k", "8k", "12k", "16k" });
             break;
-        case 5: // API 550A (Studios)
+        case 5: // El Gringo 55
             eqLowDualKnob.setFreqLabels  ({ "50", "100", "200", "300", "400" });
             eqMidDualKnob.setFreqLabels  ({ "400", "800", "1.5k", "3k", "5k" });
             eqHighDualKnob.setFreqLabels ({ "5k", "7k", "10k", "12.5k", "15k" });
             break;
-        default: // 6: SSL 4000E (Studios)
+        default: // 6: El Pulcro
             eqLowDualKnob.setFreqLabels  ({ "40", "80", "140", "240", "400" });
             eqMidDualKnob.setFreqLabels  ({ "350", "800", "1.8k", "3.5k", "6k" });
             eqHighDualKnob.setFreqLabels ({ "6k", "9k", "12k", "15k", "18k" });
@@ -4297,9 +4124,9 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
     switch (idx)
     {
         // =====================================================================
-        // 01. DEFAULT — BLANK CANVAS (Stage ON: 1:CLOSE + Far L/R sutiles, EQ & Comp ON en 0 dB)
+        // 00. DEFAULT — BLANK CANVAS (Stage ON: 1:CLOSE + 3/4:FAR sutiles, EQ & Comp ON en 0 dB)
         // =====================================================================
-        case 0: // 01. Default - Blank Canvas
+        case 0: // 00. Default - Blank Canvas
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
             setMics (0.0f, 0.16f, 1.00f, 0.00f, 0.46f, 0.00f, -0.58f, 0.72f, 0.18f, 0.58f, 0.72f, 0.18f);
@@ -4310,449 +4137,178 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             break;
 
         // =====================================================================
-        // A. POP & MODERN VOCALS (01..09)
+        // A. VOCALS (01..04)
         // =====================================================================
-        case 1: // 01. Vocal - Pop Lead Pro (EP-1 + MicroShift + Delay+Reverb)
+        case 1: // 01. Vocal - Pop Lead Pro (EP-1 + MicroShift + Delay+Rev)
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("roomAttack", 0.18f); setParam ("pairSpread", 1.18f); setParam ("roomAirTail", 0.38f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 0.0f); setParam ("motionRate", 0.28f); setParam ("motionDepth", 0.30f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.34f);
-            setMics (0.0f, 0.14f, 1.0f, 0.0f, 0.46f, 0.20f, -0.48f, 0.32f, 0.28f, 0.48f, 0.32f, 0.28f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 5.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.52f); setParam ("chamberPreDelay", 350.0f);
-            setParam ("eqType", 2.0f); setParam ("eqHpf", 88.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.3f); setParam ("eqAir", 0.32f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.28f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 2: // 02. Vocal - Dry Booth Intimate (Dim D Silk + Plate)
-            setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("pairSpread", 1.15f); setParam ("roomAirTail", 0.32f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
+            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
             setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.32f);
-            setMics (0.0f, 0.12f, 1.02f, 0.28f, 0.36f, 0.28f, -0.45f, 0.68f, 0.0f, 0.45f, 0.68f, 0.0f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.50f); setParam ("chamberPreDelay", 24.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 92.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.2f); setParam ("eqAir", 0.26f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.65f); setParam ("compScFilter", 1.0f);
+            setParam ("pairSpread", 1.15f); setParam ("roomAttack", 0.18f); setParam ("roomAirTail", 0.44f);
+            setMics (0.0f, 0.14f, 1.00f, 0.0f, 0.44f, 0.24f, -0.68f, 0.38f, 0.26f, 0.68f, 0.38f, 0.26f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 5.0f); setParam ("delaySync", 1.0f); setParam ("chamberPreDelay", 350.0f);
+            setParam ("chamberMix", 0.20f); setParam ("chamberDecay", 0.46f);
+            setParam ("eqType", 2.0f); setParam ("eqHpf", 88.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f); setParam ("eqAir", 0.26f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.26f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 3: // 03. Vocal - Wide Chorus (Formant Double + Sculpted Sides EQ)
-            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("pairSpread", 1.38f); setParam ("roomAirTail", 0.42f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 2.0f);
-            setMics (0.0f, 0.14f, 0.90f, 0.40f, 0.48f, 0.22f, -0.64f, 0.34f, 0.54f, 0.80f, 0.72f, 0.54f);
-            setParam ("eqMic3On", 1.0f); setParam ("eqMic3Hpf", 240.0f); setParam ("eqMic3MidFreq", 3.0f); setParam ("eqMic3Mid", -2.2f); setParam ("eqMic3HighFreq", 3.0f); setParam ("eqMic3High", 1.6f);
-            setParam ("eqMic4On", 1.0f); setParam ("eqMic4Hpf", 240.0f); setParam ("eqMic4MidFreq", 3.0f); setParam ("eqMic4Mid", -2.2f); setParam ("eqMic4HighFreq", 3.0f); setParam ("eqMic4High", 1.6f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 5.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.58f); setParam ("chamberPreDelay", 250.0f);
-            setParam ("eqType", 2.0f); setParam ("eqHpf", 105.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.4f); setParam ("eqAir", 0.36f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.32f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 4: // 04. Vocal - Modern R&B / Pop Silk (Dimension D v2 + Glass Hall)
-            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("roomAttack", 0.35f); setParam ("pairSpread", 1.28f); setParam ("roomAirTail", 0.52f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.26f);
-            setParam ("farShiftMode", 2.0f);
-            setMics (0.0f, 0.14f, 0.96f, 0.52f, 0.54f, 0.38f, -0.55f, 0.58f, 0.26f, 0.55f, 0.58f, 0.26f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 34.0f);
-            setParam ("eqType", 1.0f); setParam ("eqHpf", 85.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.5f); setParam ("eqAir", 0.38f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.62f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 5: // 05. Vocal - Stage Attack Bloom (Consonants Dry + Lush Room)
-            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("roomAttack", 0.58f); setParam ("pairSpread", 1.24f); setParam ("roomAirTail", 0.56f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setMics (0.0f, 0.14f, 1.00f, 0.0f, 0.58f, 0.42f, -0.76f, 0.82f, 0.34f, 0.76f, 0.82f, 0.34f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.20f); setParam ("chamberDecay", 0.78f); setParam ("chamberPreDelay", 38.0f);
-            setParam ("eqType", 2.0f); setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqAir", 0.30f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.26f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 6: // 06. Vocal - Upfront Rap / Urban (EP-1 Pure + Close Mic Punch)
+        case 2: // 02. Vocal - Dry Booth Silk (Dim D + Modern Plate)
             setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 1.0f); setParam ("glueDrive", 0.36f);
-            setMics (0.0f, 0.10f, 1.04f, 0.0f, 0.32f, 0.14f, -0.45f, 0.24f, 0.16f, 0.45f, 0.24f, 0.16f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.38f); setParam ("chamberPreDelay", 250.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 3.0f); setParam ("eqMid", 1.4f); setParam ("eqAir", 0.24f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.34f); setParam ("compScFilter", 1.0f);
-            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 3.0f); setParam ("parCompAmt", 0.30f);
+            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
+            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.28f); setParam ("pairSpread", 1.18f);
+            setMics (0.0f, 0.12f, 1.02f, 0.38f, 0.48f, 0.34f, -0.58f, 0.72f, 0.0f, 0.58f, 0.72f, 0.0f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.52f); setParam ("chamberPreDelay", 26.0f);
+            setParam ("eqType", 2.0f); setParam ("eqHpf", 92.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.8f); setParam ("eqAir", 0.32f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 7: // 07. Vocal - Backing Stack Super Wide (MicroShift Lush + Carve Mid)
-            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("pairSpread", 1.46f); setParam ("roomAirTail", 0.50f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
-            setMics (0.0f, 0.24f, 0.72f, 0.56f, 0.64f, 0.42f, -0.78f, 0.72f, 0.62f, 0.78f, 0.72f, 0.62f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.68f); setParam ("chamberPreDelay", 28.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 145.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.4f); setParam ("eqAir", 0.28f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.70f); setParam ("compScFilter", 1.0f);
+        case 3: // 03. Vocal - Wide Chorus Hyper-Double (FMT + Wider)
+            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 2.0f);
+            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.24f);
+            setParam ("pairSpread", 1.38f); setParam ("roomAttack", 0.28f); setParam ("roomAirTail", 0.50f);
+            setMics (0.0f, 0.14f, 0.94f, 0.52f, 0.50f, 0.30f, -0.86f, 0.46f, 0.42f, 0.86f, 0.46f, 0.42f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.26f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 34.0f); setParam ("chamberWidth", 1.25f);
+            setParam ("eqType", 2.0f); setParam ("eqHpf", 105.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f); setParam ("eqAir", 0.35f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.30f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 8: // 08. Vocal - Pure Parallel Delay + Reverb (Stage Bypassed)
-            setParam ("roomOn", 0.0f); setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.24f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 5.0f); setParam ("chamberMix", 0.26f); setParam ("chamberDecay", 0.58f); setParam ("chamberPreDelay", 350.0f);
-            setParam ("eqType", 2.0f); setParam ("eqHpf", 90.0f); setParam ("eqAir", 0.28f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 9: // 09. Vocal - Tight AMS Doubler (Phase Free Micro-Slap)
-            setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("phaseAlign", 0.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("pairSpread", 1.24f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setMics (0.0f, 0.12f, 1.00f, 0.0f, 0.36f, 0.0f, -0.44f, 0.18f, 0.44f, 0.44f, 0.22f, 0.44f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 6.0f); setParam ("eqHpf", 92.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.2f); setParam ("eqAir", 0.20f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.60f); setParam ("compScFilter", 1.0f);
+        case 4: // 04. Vocal - Stage Attack Bloom (Dry Front + Glass Hall)
+            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
+            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.26f);
+            setParam ("roomAttack", 0.62f); setParam ("pairSpread", 1.28f); setParam ("roomAirTail", 0.62f);
+            setMics (0.0f, 0.14f, 0.96f, 0.0f, 0.56f, 0.44f, -0.78f, 0.84f, 0.34f, 0.78f, 0.84f, 0.34f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.28f); setParam ("chamberDecay", 0.78f); setParam ("chamberPreDelay", 32.0f);
+            setParam ("eqType", 2.0f); setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqAir", 0.28f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
             break;
 
         // =====================================================================
-        // B. MODERN DRUMS & PERCUSSION (10..17)
+        // B. DRUMS & 808 (05..07)
         // =====================================================================
-        case 10: // 10. Drums - Modern Pop/Rock OTT Punch + Metro Room
+        case 5: // 05. Drums - Modern Pop/Rock OTT Punch (Metro Room)
             setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("pairSpread", 1.15f); setParam ("roomAttack", 0.24f); setParam ("roomAirTail", 0.38f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.28f);
-            setMics (0.0f, 0.18f, 0.95f, 0.0f, 0.50f, 0.42f, -0.74f, 0.82f, 0.36f, 0.74f, 0.82f, 0.36f);
+            setParam ("roomAttack", 0.34f); setParam ("pairSpread", 1.18f); setParam ("roomAirTail", 0.38f);
+            setMics (0.0f, 0.18f, 0.96f, 0.0f, 0.50f, 0.42f, -0.74f, 0.82f, 0.34f, 0.74f, 0.82f, 0.34f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 6.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.8f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.2f); setParam ("eqAir", 0.18f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("compMix", 0.32f); setParam ("compScFilter", 0.0f);
-            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.38f);
+            setParam ("eqType", 0.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.6f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -19.0f); setParam ("compMix", 0.32f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.40f);
             break;
 
-        case 11: // 11. Drums - Dry Booth Tight Electronic Kit (VCA Glue)
+        case 6: // 06. Drums - Dry Booth Tight Electronic (VCA Glue)
             setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.24f);
-            setMics (0.0f, 0.16f, 1.0f, 0.0f, 0.36f, 0.30f, -0.52f, 0.70f, 0.16f, 0.52f, 0.70f, 0.16f);
+            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.24f); setParam ("roomAirTail", 0.24f);
+            setMics (0.0f, 0.14f, 1.00f, 0.0f, 0.42f, 0.30f, -0.60f, 0.72f, 0.16f, 0.60f, 0.72f, 0.16f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 0.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.5f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqAir", 0.20f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.80f);
+            setParam ("eqType", 0.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.8f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -15.5f); setParam ("compMix", 0.78f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.28f);
             break;
 
-        case 12: // 12. Drums - Stage Attack Big Glass Room (Snare Crack + Bloom)
-            setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("roomAttack", 0.62f); setParam ("pairSpread", 1.26f); setParam ("roomAirTail", 0.54f);
+        case 7: // 07. Drums - 808 & Sub Kit (Sub-Harmonic Bass + OTT)
+            setParam ("source", 7.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setMics (0.0f, 0.14f, 0.98f, 0.0f, 0.56f, 0.56f, -0.80f, 0.86f, 0.48f, 0.80f, 0.86f, 0.48f);
+            setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.34f); setParam ("roomAirTail", 0.28f);
+            setMics (0.0f, 0.12f, 1.02f, 0.0f, 0.44f, 0.22f, -0.62f, 0.72f, 0.14f, 0.62f, 0.72f, 0.14f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 6.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.6f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -15.5f); setParam ("compMix", 0.72f); setParam ("compScFilter", 1.0f);
-            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.42f);
-            break;
-
-        case 13: // 13. Drums - Close Mic NY Crush + Clean Metro
-            setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("roomAttack", 0.32f); setParam ("roomAirTail", 0.42f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.30f);
-            setMics (0.0f, 0.16f, 0.98f, 0.0f, 0.52f, 0.36f, -0.72f, 0.80f, 0.30f, 0.72f, 0.80f, 0.30f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 6.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 2.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.65f);
-            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 3.0f); setParam ("parCompAmt", 0.44f);
-            break;
-
-        case 14: // 14. Drums - Overhead / Perc Dimension D Silk
-            setParam ("source", 1.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("pairSpread", 1.28f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
-            setMics (0.0f, 0.16f, 0.94f, 0.44f, 0.48f, 0.36f, -0.68f, 0.76f, 0.24f, 0.68f, 0.76f, 0.24f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 1.0f); setParam ("eqHpf", 110.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.4f); setParam ("eqAir", 0.28f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.45f);
-            break;
-
-        case 15: // 15. Drums - Snare Modern Plate + Parallel Chamber Punch
-            setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("roomAttack", 0.45f); setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setMics (0.0f, 0.14f, 1.00f, 0.0f, 0.50f, 0.34f, -0.70f, 0.78f, 0.24f, 0.70f, 0.78f, 0.24f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.28f); setParam ("chamberDecay", 0.64f); setParam ("chamberPreDelay", 26.0f);
-            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 2.0f); setParam ("parCompAmt", 0.45f);
-            setParam ("eqType", 6.0f); setParam ("eqHpf", 75.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.8f); setParam ("eqAir", 0.22f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.70f);
-            break;
-
-        case 16: // 16. Drums - Drum Bus Modern VCA Glue (Warm + Sculpted Room EQ)
-            setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.22f);
-            setMics (0.0f, 0.18f, 0.96f, 0.0f, 0.48f, 0.34f, -0.68f, 0.76f, 0.26f, 0.68f, 0.76f, 0.26f);
-            setParam ("eqMic2On", 1.0f); setParam ("eqMic2Hpf", 140.0f); setParam ("eqMic2MidFreq", 0.0f); setParam ("eqMic2Mid", -2.4f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 1.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.4f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.2f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -14.5f); setParam ("compMix", 0.85f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 17: // 17. Drums - 808 & Electronic Percussion (Line Direct + OTT)
-            setParam ("source", 7.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.26f);
-            setMics (0.0f, 0.12f, 1.02f, 0.0f, 0.34f, 0.24f, -0.58f, 0.68f, 0.16f, 0.58f, 0.68f, 0.16f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 5.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 1.4f); setParam ("eqAir", 0.20f); setParam ("eqWeight", 0.42f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -19.0f); setParam ("compMix", 0.30f);
+            setParam ("eqType", 0.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.4f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.6f); setParam ("eqWeight", 0.32f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.28f); setParam ("compScFilter", 1.0f);
             break;
 
         // =====================================================================
-        // C. SYNTHS, KEYS, PIANO & PADS (18..25)
+        // C. SYNTHS, KEYS & PADS (08..10)
         // =====================================================================
-        case 18: // 18. Keys / Synth - Dimension D v2 + 3D Far Room
+        case 8: // 08. Synth / Keys - Dimension D Silk + 3D Far Room
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("pairSpread", 1.22f);
             setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.32f); setParam ("motionDepth", 0.36f);
-            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.22f);
-            setMics (0.0f, 0.24f, 0.92f, 0.44f, 0.58f, 0.44f, -0.72f, 0.82f, 0.32f, 0.72f, 0.82f, 0.32f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.20f); setParam ("chamberDecay", 0.76f); setParam ("chamberPreDelay", 26.0f);
-            setParam ("eqType", 1.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.4f); setParam ("eqAir", 0.28f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
+            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.20f);
+            setParam ("pairSpread", 1.24f); setParam ("roomAirTail", 0.52f);
+            setMics (0.0f, 0.20f, 0.94f, 0.48f, 0.54f, 0.42f, -0.74f, 0.80f, 0.28f, 0.74f, 0.80f, 0.28f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.68f); setParam ("chamberPreDelay", 26.0f);
+            setParam ("eqType", 1.0f); setParam ("eqHpf", 42.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.4f); setParam ("eqAir", 0.22f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -13.5f); setParam ("compMix", 0.55f);
             break;
 
-        case 19: // 19. Synth Pad - Dimension + MicroShift Lush Shimmer
-            setParam ("source", 7.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("pairSpread", 1.42f);
+        case 9: // 09. Synth Pad - MicroShift + Glass Hall Shimmer
+            setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
             setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 1.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.44f); setParam ("motionDepth", 0.65f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.18f);
-            setMics (0.0f, 0.28f, 0.80f, 0.65f, 0.78f, 0.48f, -0.78f, 0.76f, 0.38f, 0.78f, 0.76f, 0.38f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.32f); setParam ("chamberDecay", 0.86f); setParam ("chamberPreDelay", 35.0f);
-            setParam ("pulseOn", 1.0f); setParam ("pulseStage", 1.0f); setParam ("pulsePattern", 0.0f); setParam ("pulseDepth", 0.62f);
-            setParam ("eqType", 2.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.5f); setParam ("eqAir", 0.36f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.24f);
+            setParam ("pairSpread", 1.40f); setParam ("roomAttack", 0.42f); setParam ("roomAirTail", 0.66f);
+            setMics (0.0f, 0.26f, 0.84f, 0.64f, 0.68f, 0.46f, -0.86f, 0.70f, 0.42f, 0.86f, 0.70f, 0.42f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
+            setParam ("eqType", 2.0f); setParam ("eqHpf", 60.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 2.0f); setParam ("eqAir", 0.36f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -12.0f); setParam ("compMix", 0.45f);
             break;
 
-        case 20: // 20. Piano - Modern Pop Metro Glass Room
-            setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("roomAttack", 0.26f); setParam ("roomAirTail", 0.48f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.18f);
-            setMics (0.0f, 0.20f, 0.94f, 0.0f, 0.54f, 0.40f, -0.74f, 0.80f, 0.32f, 0.74f, 0.80f, 0.32f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.68f); setParam ("chamberPreDelay", 24.0f);
-            setParam ("eqType", 1.0f); setParam ("eqHpf", 55.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.4f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.2f); setParam ("eqAir", 0.22f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.60f);
-            break;
-
-        case 21: // 21. Keys / EP - Rhodes Warm Tube + Dim D v2
-            setParam ("source", 7.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("pairSpread", 1.24f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.30f);
-            setMics (0.0f, 0.16f, 0.96f, 0.50f, 0.56f, 0.46f, -0.60f, 0.72f, 0.18f, 0.60f, 0.72f, 0.18f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.60f); setParam ("chamberPreDelay", 22.0f);
-            setParam ("eqType", 1.0f); setParam ("eqLowFreq", 2.0f); setParam ("eqLow", 1.4f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.2f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.50f);
-            break;
-
-        case 22: // 22. Synth - Orbit AM+FM Dream Motion (Line Direct)
-            setParam ("source", 7.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 1.0f); setParam ("motionMode", 2.0f); setParam ("motionRate", 0.55f); setParam ("motionDepth", 0.62f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
-            setMics (0.0f, 0.22f, 0.88f, 0.48f, 0.60f, 0.36f, -0.72f, 0.64f, 0.32f, 0.72f, 0.64f, 0.32f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 5.0f); setParam ("chamberMix", 0.26f); setParam ("chamberDecay", 0.64f); setParam ("chamberPreDelay", 250.0f);
-            setParam ("eqType", 2.0f); setParam ("eqAir", 0.30f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.45f);
-            break;
-
-        case 23: // 23. Synth Pluck / Arp - Synced Ping-Pong 1/8D
-            setParam ("source", 7.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("roomAttack", 0.28f);
+        case 10: // 10. Synth Pluck / Arp - Synced Ping-Pong 1/8D
+            setParam ("source", 2.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setMics (0.0f, 0.16f, 0.98f, 0.0f, 0.44f, 0.22f, -0.60f, 0.32f, 0.26f, 0.60f, 0.32f, 0.26f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.28f); setParam ("chamberDecay", 0.62f); setParam ("chamberPreDelay", 250.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 95.0f); setParam ("eqAir", 0.26f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.28f);
-            break;
-
-        case 24: // 24. Synth Lead - Wide Micro-Pan + EP-1 Cut
-            setParam ("source", 7.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 0.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.42f); setParam ("motionDepth", 0.48f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.36f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setMics (0.0f, 0.14f, 0.96f, 0.0f, 0.46f, 0.20f, -0.62f, 0.38f, 0.38f, 0.62f, 0.38f, 0.38f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 5.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.56f); setParam ("chamberPreDelay", 350.0f);
-            setParam ("eqType", 2.0f); setParam ("eqHpf", 110.0f); setParam ("eqMidFreq", 3.0f); setParam ("eqMid", 1.4f); setParam ("eqAir", 0.30f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.32f);
-            break;
-
-        case 25: // 25. Synth / Acoustic - Wet-Only Micro-Motion Space
-            setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 2.0f); setParam ("motionMode", 1.0f); setParam ("motionRate", 0.30f); setParam ("motionDepth", 0.55f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
-            setMics (0.0f, 0.20f, 0.94f, 0.42f, 0.54f, 0.38f, -0.74f, 0.80f, 0.36f, 0.74f, 0.80f, 0.36f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.80f); setParam ("chamberPreDelay", 30.0f);
-            setParam ("eqType", 1.0f); setParam ("eqAir", 0.24f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.55f);
+            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.18f); setParam ("pairSpread", 1.24f);
+            setMics (0.0f, 0.14f, 0.96f, 0.0f, 0.44f, 0.16f, -0.78f, 0.42f, 0.28f, 0.78f, 0.42f, 0.28f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberPreDelay", 260.0f);
+            setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.56f); setParam ("chamberWidth", 1.22f);
+            setParam ("eqType", 0.0f); setParam ("eqHpf", 80.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.8f); setParam ("eqAir", 0.24f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.22f);
             break;
 
         // =====================================================================
-        // D. GUITARS — CABS, NAM / LINE & FRFR (26..33)
+        // D. GUITARS & BASS (11..13)
         // =====================================================================
-        case 26: // 26. Guitar - Cab Mono EP-1 Focus + Tight MicroShift
-            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("pairSpread", 1.24f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.38f);
-            setMics (0.05f, 0.14f, 1.02f, 0.0f, 0.38f, 0.22f, -0.45f, 0.28f, 0.30f, 0.45f, 0.28f, 0.30f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.40f); setParam ("chamberPreDelay", 150.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.4f); setParam ("eqAir", 0.16f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 27: // 27. Guitar - Stereo Cab Wall (Dim D + MicroShift + Ping-Pong)
+        case 11: // 11. Guitar - Stereo Cab Wall (Dim D + MicroShift)
             setParam ("chainOrder", 2.0f); setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.30f); setParam ("pairSpread", 1.34f);
             setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
-            setMics (0.0f, 0.20f, 0.94f, 0.48f, 0.60f, 0.34f, -0.76f, 0.64f, 0.42f, 0.76f, 0.64f, 0.42f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.20f); setParam ("chamberDecay", 0.54f); setParam ("chamberPreDelay", 250.0f);
-            setParam ("eqType", 2.0f); setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqAir", 0.24f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.50f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 28: // 28. Guitar - NAM / Pedalboard Line Direct Modern Room
-            setParam ("source", 7.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("roomAttack", 0.26f); setParam ("pairSpread", 1.24f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.26f);
-            setMics (0.0f, 0.16f, 1.00f, 0.0f, 0.48f, 0.32f, -0.64f, 0.38f, 0.30f, 0.64f, 0.38f, 0.30f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.56f); setParam ("chamberPreDelay", 20.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 75.0f); setParam ("eqAir", 0.16f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.50f);
-            break;
-
-        case 29: // 29. Guitar - NAM / Modeler FRFR White 12" Dry Booth
-            setParam ("chainOrder", 2.0f); setParam ("source", 8.0f); setParam ("monitorType", 0.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 0.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.28f);
-            setMics (0.08f, 0.14f, 1.02f, -0.24f, 0.42f, 0.28f, -0.54f, 0.34f, 0.26f, 0.54f, 0.34f, 0.26f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 75.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.2f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.55f);
-            break;
-
-        case 30: // 30. Guitar - Dual Stereo FRFR Rig (Metro / Glass)
-            setParam ("chainOrder", 2.0f); setParam ("source", 8.0f); setParam ("monitorType", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f); setParam ("pairSpread", 1.28f); setParam ("roomAttack", 0.24f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.22f);
-            setMics (0.0f, 0.18f, 0.96f, 0.46f, 0.50f, 0.34f, -0.74f, 0.80f, 0.30f, 0.74f, 0.80f, 0.30f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.62f); setParam ("chamberPreDelay", 24.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 78.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.4f);
+            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.30f); setParam ("pairSpread", 1.32f);
+            setMics (0.0f, 0.18f, 0.94f, 0.50f, 0.50f, 0.32f, -0.82f, 0.52f, 0.34f, 0.82f, 0.52f, 0.34f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberPreDelay", 350.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.44f);
+            setParam ("eqType", 0.0f); setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.4f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
             setParam ("compType", 2.0f); setParam ("compThresh", -15.5f); setParam ("compMix", 0.65f);
             break;
 
-        case 31: // 31. Guitar - Clean Indie Chorus (Dimension D v2 + Modern Plate)
-            setParam ("source", 4.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("pairSpread", 1.32f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.20f);
-            setMics (0.0f, 0.16f, 0.96f, 0.58f, 0.64f, 0.50f, -0.70f, 0.78f, 0.22f, 0.70f, 0.78f, 0.22f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 28.0f);
-            setParam ("eqType", 2.0f); setParam ("eqHpf", 85.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f); setParam ("eqAir", 0.24f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.55f);
+        case 12: // 12. Guitar - NAM / Modeler FRFR 12" Dry Booth
+            setParam ("chainOrder", 2.0f); setParam ("source", 8.0f); setParam ("monitorType", 0.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
+            setParam ("mainStereo", 0.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
+            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.28f); setParam ("roomAirTail", 0.34f);
+            setMics (0.08f, 0.14f, 1.00f, 0.0f, 0.44f, 0.24f, -0.68f, 0.36f, 0.26f, 0.68f, 0.36f, 0.26f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.46f);
+            setParam ("eqType", 0.0f); setParam ("eqHpf", 75.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.4f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.50f);
             break;
 
-        case 32: // 32. Guitar - Lead Solo Throw (Delay + Reverb Synced 1/4)
-            setParam ("source", 4.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("pairSpread", 1.26f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.36f);
-            setMics (0.0f, 0.14f, 0.98f, 0.0f, 0.46f, 0.20f, -0.58f, 0.44f, 0.36f, 0.58f, 0.44f, 0.36f);
-            setParam ("chamberOn", 1.0f); setParam ("delaySync", 1.0f); setParam ("chamberType", 5.0f); setParam ("chamberMix", 0.28f); setParam ("chamberDecay", 0.62f); setParam ("chamberPreDelay", 350.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 88.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.8f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.50f);
-            break;
-
-        case 33: // 33. Guitar - High-Gain Tight Booth (Asymmetric MicroShift EQ)
-            setParam ("chainOrder", 2.0f); setParam ("source", 8.0f); setParam ("monitorType", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
-            setParam ("roomDeMud", 1.0f); setParam ("pairSpread", 1.36f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.28f);
-            setMics (0.04f, 0.12f, 1.02f, 0.0f, 0.32f, 0.18f, -0.62f, 0.24f, 0.34f, 0.62f, 0.30f, 0.34f);
-            setParam ("eqMic3On", 1.0f); setParam ("eqMic3Hpf", 180.0f); setParam ("eqMic3HighFreq", 1.0f); setParam ("eqMic3High", -2.0f);
-            setParam ("eqMic4On", 1.0f); setParam ("eqMic4Hpf", 180.0f); setParam ("eqMic4HighFreq", 2.0f); setParam ("eqMic4High",  1.2f);
+        case 13: // 13. Bass - Synth Bass Sub-Harmonic + Wide Top
+            setParam ("source", 7.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("mainStereo", 0.0f); setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
+            setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.38f); setParam ("pairSpread", 1.28f);
+            setMics (0.0f, 0.10f, 1.02f, 0.56f, 0.48f, 0.34f, -0.78f, 0.42f, 0.26f, 0.78f, 0.42f, 0.26f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 6.0f); setParam ("eqHpf", 82.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.4f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.45f);
+            setParam ("eqType", 0.0f); setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 3.0f); setParam ("eqMid", 1.4f); setParam ("eqWeight", 0.38f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.26f); setParam ("compScFilter", 1.0f);
             break;
 
         // =====================================================================
-        // E. BASS, MONITORS, MIX BUS & AUX (34..40)
+        // E. MIX BUS, AUX & TRANSLATION CHECKS (14..18)
         // =====================================================================
-        case 34: // 34. Bass - Modern Amp Rig (EP-1 + Clean Sub)
-            setParam ("chainOrder", 2.0f); setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomAirTail", 0.18f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.36f);
-            setMics (0.0f, 0.14f, 1.04f, 0.0f, 0.28f, 0.18f, -0.48f, 0.35f, 0.0f, 0.48f, 0.35f, 0.0f);
-            setParam ("chamberOn", 0.0f);
-            
-            setParam ("eqType", 4.0f); setParam ("eqHpf", 32.0f); setParam ("eqLowFreq", 2.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -1.4f); setParam ("eqWeight", 0.38f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.80f); setParam ("compScFilter", 0.0f);
-            break;
-
-        case 35: // 35. Bass - Modern FRFR 15" Punch (Sub-Safe MicroShift)
-            setParam ("chainOrder", 2.0f); setParam ("source", 8.0f); setParam ("monitorType", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
-            setParam ("roomDeMud", 1.0f); setParam ("pairSpread", 1.24f); setParam ("roomAirTail", 0.22f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.32f);
-            setMics (0.0f, 0.14f, 1.04f, 0.0f, 0.32f, 0.16f, -0.52f, 0.32f, 0.22f, 0.52f, 0.32f, 0.22f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.4f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", 1.4f); setParam ("eqWeight", 0.45f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.78f); setParam ("compScFilter", 0.0f);
-            break;
-
-        case 36: // 36. Bass - Synth Bass Wide Top (Line Direct + Dim D v2)
-            setParam ("source", 7.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f);
-            setParam ("pairSpread", 1.32f);
-            setParam ("mic2DimMode", 1.0f); setParam ("farShiftMode", 1.0f);
-            setParam ("preampCircuit", 3.0f); setParam ("glueDrive", 0.26f);
-            setMics (0.0f, 0.12f, 1.02f, 0.45f, 0.46f, 0.34f, -0.56f, 0.34f, 0.22f, 0.56f, 0.34f, 0.22f);
-            setParam ("eqMic2On", 1.0f); setParam ("eqMic2Hpf", 260.0f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 0.0f); setParam ("eqHpf", 28.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 1.2f); setParam ("eqWeight", 0.50f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.65f);
-            break;
-
-        case 37: // 37. Monitors - Hi-Fi Reference Studio Re-Mic
-            setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("motionOn", 1.0f); setParam ("motionRouting", 2.0f); setParam ("motionMode", 0.0f); setParam ("motionRate", 0.25f); setParam ("motionDepth", 0.34f);
-            setMics (0.0f, 0.22f, 0.96f, 0.0f, 0.52f, 0.34f, -0.66f, 0.80f, 0.26f, 0.66f, 0.80f, 0.26f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.14f); setParam ("chamberPreDelay", 24.0f);
-            setParam ("eqType", 1.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.0f); setParam ("eqAir", 0.20f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -14.0f); setParam ("compMix", 0.75f);
-            break;
-
-        case 38: // 38. Monitors - NS-10 Nearfield Studio Check
-            setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setMics (0.0f, 0.18f, 1.00f, 0.0f, 0.42f, 0.22f, -0.56f, 0.68f, 0.12f, 0.56f, 0.68f, 0.12f);
-            setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
-            break;
-
-        case 39: // 39. Mix Bus - Modern VCA Glue + Fresh Air (Line Direct)
+        case 14: // 14. Mix Bus - Modern VCA Glue + Fresh Air
             setParam ("roomOn", 0.0f); setParam ("source", 7.0f); setParam ("mainStereo", 1.0f);
             setParam ("preampCircuit", 2.0f); setParam ("glueDrive", 0.14f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 1.0f); setParam ("eqHpf", 28.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 0.8f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 0.8f); setParam ("eqAir", 0.18f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -13.0f); setParam ("compMix", 0.85f); setParam ("compScFilter", 1.0f);
+            setParam ("eqType", 1.0f); setParam ("eqHpf", 24.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 0.8f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.0f); setParam ("eqAir", 0.22f); setParam ("eqWeight", 0.16f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -12.5f); setParam ("compMix", 0.72f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 40: // 40. Aux 100% Wet - Glass Hall Modern Reverb Bus
-            setParam ("mode", 0.0f); setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f); setParam ("roomAirTail", 0.62f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setMics (0.0f, 0.18f, 0.0f, 0.0f, 0.62f, 0.56f, -0.80f, 0.86f, 0.60f, 0.80f, 0.86f, 0.60f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.86f); setParam ("chamberPreDelay", 28.0f);
-            setParam ("eqOn", 1.0f); setParam ("eqHpf", 150.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f); setParam ("eqAir", 0.26f); setParam ("compOn", 0.0f);
+        case 15: // 15. Aux 100% Wet - Glass Hall Modern Reverb
+            setParam ("mode", 0.0f); setParam ("chainOrder", 0.0f); setParam ("roomOn", 0.0f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 1.0f);
+            setParam ("chamberDecay", 0.80f); setParam ("chamberPreDelay", 34.0f); setParam ("chamberWidth", 1.22f);
+            setParam ("eqOn", 1.0f); setParam ("eqType", 0.0f); setParam ("eqHpf", 240.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.5f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.2f);
+            setParam ("compOn", 0.0f);
             break;
 
-        // =====================================================================
-        // F. REFERENCE, AUDIOPHILE & TRANSLATION / LO-FI (41..44)
-        // =====================================================================
-        case 41: // 41. Reference - Audiophile Hi-End (B&W Towers Check)
+        case 16: // 16. Reference - Audiophile Hi-End (B&W Towers)
             setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 2.0f);
             setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f); setParam ("roomAirTail", 0.44f);
@@ -4761,7 +4317,7 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
             break;
 
-        case 42: // 42. Translation - Car Cabin SUV Mix Check
+        case 17: // 17. Translation - Car Cabin SUV Mix Check
             setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 1.0f);
             setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f); setParam ("glueDrive", 0.18f);
@@ -4769,23 +4325,13 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
             break;
 
-        case 43: // 43. Translation - Vinyl 33 RPM Warm Lo-Fi (Subtle Crackle)
+        case 18: // 18. Translation - Vinyl 33 RPM Warm Lo-Fi
             setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 0.0f);
             setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 1.0f);
             setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.28f);
+            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.26f);
             setMics (0.0f, 0.18f, 0.98f, 0.0f, 0.42f, 0.20f, -0.58f, 0.70f, 0.10f, 0.58f, 0.70f, 0.10f);
             setParam ("chamberOn", 0.0f); setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
-            break;
-
-        case 44: // 44. Creative - Vintage AM Radio / Megaphone
-            setParam ("chainOrder", 2.0f); setParam ("source", 9.0f); setParam ("translationModel", 5.0f);
-            setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("mainStereo", 0.0f); setParam ("phaseAlign", 1.0f);
-            setParam ("mic2DimMode", 0.0f); setParam ("farShiftMode", 0.0f);
-            setParam ("preampCircuit", 0.0f); setParam ("glueDrive", 0.36f);
-            setMics (0.0f, 0.16f, 1.02f, 0.0f, 0.38f, 0.20f, -0.52f, 0.68f, 0.0f, 0.52f, 0.68f, 0.0f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.48f); setParam ("chamberPreDelay", 22.0f);
-            setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f);
             break;
 
         default: break;
@@ -4802,63 +4348,36 @@ void ShangriLabModernEditor::applyFactoryPreset (int idx)
                            pFarShiftMode != nullptr ? static_cast<int> (std::round (pFarShiftMode->load (std::memory_order_relaxed))) : 1);
     updateRightRackLabels (pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 0,
                            pDelaySync != nullptr && pDelaySync->load (std::memory_order_relaxed) >= 0.5f);
-    audioProcessor.syncActiveMorphSnapshotFromLive();
 }
 
 void ShangriLabModernEditor::rebuildPresetMenu (const juce::String& selectPathOrEmpty, int selectFactoryIdx)
 {
     static const juce::StringArray factoryNames {
-        "01. Default - Blank Canvas",
-        "02. Vocal - Pop Lead Pro (EP-1 + MicroShift + Delay+Rev)",
-        "03. Vocal - Dry Booth Intimate (Dim D Silk + Plate)",
-        "04. Vocal - Wide Chorus (MicroShift Asymmetric + Side EQ)",
-        "05. Vocal - Modern R&B / Pop Silk (Dim D v2 + Glass Hall)",
-        "06. Vocal - Stage Attack Bloom (Dry Front + Lush Room)",
-        "07. Vocal - Upfront Rap / Urban (EP-1 Glue + Close Punch)",
-        "08. Vocal - Backing Stack Super Wide (Mid-Carve MicroShift)",
-        "09. Vocal - Pure Parallel Delay + Reverb (No Stage)",
-        "10. Vocal - Tight AMS Doubler (Phase Free Micro-Slap)",
-        "11. Drums - Modern Pop/Rock OTT Punch + Metro Room",
-        "12. Drums - Dry Booth Tight Electronic Kit (VCA Glue)",
-        "13. Drums - Stage Attack Big Glass Room (Snare Bloom)",
-        "14. Drums - Close Mic NY Crush + Clean Metro",
-        "15. Drums - Overhead / Perc Dimension D Silk",
-        "16. Drums - Snare Modern Plate + Parallel Chamber Punch",
-        "17. Drums - Drum Bus Modern VCA Glue (Sculpted Room EQ)",
-        "18. Drums - 808 & Electronic Kit (Sub-Harmonic Bass + OTT)",
-        "19. Keys / Synth - Dimension D v2 + 3D Far Room",
-        "20. Synth Pad - Dimension + MicroShift Lush Shimmer",
-        "21. Piano - Modern Pop Metro Glass Room",
-        "22. Keys / EP - Rhodes Warm EP-1 + Dim D v2",
-        "23. Synth - Orbit AM+FM Dream Motion (Line Direct)",
-        "24. Synth Pluck / Arp - Synced Ping-Pong 1/8D",
-        "25. Synth Lead - Wide Micro-Pan + EP-1 Cut",
-        "26. Synth / Acoustic - Wet-Only Micro-Motion Space",
-        "27. Guitar - Cab Mono EP-1 Focus + Tight MicroShift",
-        "28. Guitar - Stereo Cab Wall (Dim D + MicroShift + PP)",
-        "29. Guitar - NAM / Pedalboard Line Direct Modern Room",
-        "30. Guitar - NAM / Modeler FRFR White 12\" Dry Booth",
-        "31. Guitar - Dual Stereo FRFR Rig (Metro / Glass)",
-        "32. Guitar - Clean Indie Chorus (Dim D v2 + Plate)",
-        "33. Guitar - Lead Solo Throw (Delay + Reverb 1/4)",
-        "34. Guitar - High-Gain Tight Booth (Asymmetric Side EQ)",
-        "35. Bass - Modern Amp Rig (Sub-Harmonic Bass)",
-        "36. Bass - Modern FRFR 15\" Punch (Sub-Safe MicroShift)",
-        "37. Bass - Synth Bass Wide Top (Sub-Harmonic + Dim D)",
-        "38. Monitors - Hi-Fi Reference Studio Re-Mic",
-        "39. Monitors - NS-10 Nearfield Studio Check",
-        "40. Mix Bus - Modern VCA Glue + Fresh Air (Line Direct)",
-        "41. Aux 100% Wet - Glass Hall Modern Reverb Bus",
-        "42. Reference - Audiophile Hi-End (B&W Towers)",
-        "43. Translation - Car Cabin SUV Mix Check",
-        "44. Translation - Vinyl 33 RPM Warm Lo-Fi",
-        "45. Creative - Vintage AM Radio / Megaphone"
+        "00. Default - Blank Canvas",
+        "01. Vocal - Pop Lead Pro (EP-1 + MicroShift + Delay+Rev)",
+        "02. Vocal - Dry Booth Silk (Dim D + Modern Plate)",
+        "03. Vocal - Wide Chorus Hyper-Double (FMT + Wider)",
+        "04. Vocal - Stage Attack Bloom (Dry Front + Glass Hall)",
+        "05. Drums - Modern Pop/Rock OTT Punch (Metro Room)",
+        "06. Drums - Dry Booth Tight Electronic (VCA Glue)",
+        "07. Drums - 808 & Sub Kit (Sub-Harmonic Bass + OTT)",
+        "08. Synth / Keys - Dimension D Silk + 3D Far Room",
+        "09. Synth Pad - MicroShift + Glass Hall Shimmer",
+        "10. Synth Pluck / Arp - Synced Ping-Pong 1/8D",
+        "11. Guitar - Stereo Cab Wall (Dim D + MicroShift)",
+        "12. Guitar - NAM / Modeler FRFR 12\" Dry Booth",
+        "13. Bass - Synth Bass Sub-Harmonic + Wide Top",
+        "14. Mix Bus - Modern VCA Glue + Fresh Air",
+        "15. Aux 100% Wet - Glass Hall Modern Reverb",
+        "16. Reference - Audiophile Hi-End (B&W Towers)",
+        "17. Translation - Car Cabin SUV Mix Check",
+        "18. Translation - Vinyl 33 RPM Warm Lo-Fi"
     };
 
     presetEntries.clear();
     presetBox.clear (juce::dontSendNotification);
 
-    presetBox.addSectionHeading ("FACTORY (45)");
+    presetBox.addSectionHeading ("FACTORY (19)");
     for (int i = 0; i < factoryNames.size(); ++i)
     {
         const int id = i + 1;
@@ -4978,7 +4497,7 @@ void ShangriLabModernEditor::syncPresetBoxSelectionOnly (const juce::String& sel
             }
         }
     }
-    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < 44)
+    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < 19)
         targetMenuId = selectFactoryIdx + 1;
 
     activePresetMenuId = targetMenuId;
@@ -5009,7 +4528,6 @@ void ShangriLabModernEditor::selectPresetByMenuId (int menuId)
                                        pFarShiftMode != nullptr ? static_cast<int> (std::round (pFarShiftMode->load (std::memory_order_relaxed))) : 1);
                 updateRightRackLabels (pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 0,
                                        pDelaySync != nullptr && pDelaySync->load (std::memory_order_relaxed) >= 0.5f);
-                updateUndoRedoButtonsUI();
                 roomPad.invalidateStage();
             }
         }
@@ -5187,16 +4705,6 @@ void ShangriLabModernEditor::updateAbButtonsUI()
     abCopyBtn.setButtonText (lastAbSlotUi == 0 ? "A>B" : "B>A");
 }
 
-void ShangriLabModernEditor::updateUndoRedoButtonsUI()
-{
-    lastCanUndo = audioProcessor.canUndo();
-    lastCanRedo = audioProcessor.canRedo();
-    undoBtn.setEnabled (lastCanUndo);
-    redoBtn.setEnabled (lastCanRedo);
-    undoBtn.repaint();
-    redoBtn.repaint();
-}
-
 void ShangriLabModernEditor::openIRFileChooser()
 {
     fileChooser = std::make_unique<juce::FileChooser> ("Select Studio or Reverb IR (.wav)", juce::File{}, "*.wav;*.aiff;*.aif");
@@ -5297,19 +4805,23 @@ void ShangriLabModernEditor::setViewMode (ModernViewMode nextMode)
     if (wasRack != isRack)
     {
         const juce::ScopedValueSetter<bool> switchGuard (isSwitchingViewMode, true);
+        viewSwitchGraceTicks = 5; // ~0.4s de gracia mientras Logic termina de ajustar la NSWindow AU
         const float sc = std::clamp (uiScaleDirty ? pendingUiScale : lastSavedUiScale, 0.75f, 1.35f);
+        const double aspect = 1260.0 / static_cast<double> (logH);
         const int targetW = static_cast<int> (std::round (1260.0f * sc));
-        const int targetH = static_cast<int> (std::round (static_cast<float> (logH) * sc));
+        const int targetH = static_cast<int> (std::round (static_cast<double> (targetW) / aspect));
+        const int minW = 945, maxW = 1701;
+        const int minH = static_cast<int> (std::floor (static_cast<double> (minW) / aspect));
+        const int maxH = static_cast<int> (std::ceil  (static_cast<double> (maxW) / aspect));
 
         canvasRoot.setTransform (juce::AffineTransform::scale (sc));
 
         if (auto* c = getConstrainer())
             c->setFixedAspectRatio (0.0);
-        setResizeLimits (945, static_cast<int> (std::round (logH * 0.75f)),
-                         1701, static_cast<int> (std::round (logH * 1.35f)));
+        setResizeLimits (minW, minH, maxW, maxH);
         setSize (targetW, targetH);
         if (auto* c = getConstrainer())
-            c->setFixedAspectRatio (1260.0 / static_cast<double> (logH));
+            c->setFixedAspectRatio (aspect);
     }
 
     repaint();
@@ -5334,12 +4846,23 @@ void ShangriLabModernEditor::updateRackStageStatusUI()
 
 void ShangriLabModernEditor::resized()
 {
-    const float scaleX = static_cast<float> (getWidth()) / 1260.0f;
-    const float scale  = std::clamp (scaleX, 0.75f, 1.35f);
-    const float offX   = std::max (0.0f, (static_cast<float> (getWidth()) - 1260.0f * scale) * 0.5f);
-    canvasRoot.setTransform (juce::AffineTransform::scale (scale).translated (offX, 0.0f));
+    // Reposiciona el ResizableCornerComponent nativo de JUCE en Rack (470px) y Studio/Stage (790px)!
+    juce::AudioProcessorEditor::resized();
 
-    if (! isSwitchingViewMode && std::abs (scale - pendingUiScale) > 0.003f)
+    const float logH   = (viewMode == ModernViewMode::Rack) ? 470.0f : 790.0f;
+    const float scaleX = static_cast<float> (getWidth())  / 1260.0f;
+    const float scaleY = static_cast<float> (getHeight()) / logH;
+
+    // Durante el cambio de vista STUDIO<->RACK usa scaleX anclado arriba (0 salto);
+    // durante resize normal del usuario usa min(scaleX, scaleY) centrado (0 recorte/salto en Rack 2.68:1!)
+    const bool inSwitch = isSwitchingViewMode || (viewSwitchGraceTicks > 0);
+    const float rawScale = inSwitch ? scaleX : std::min (scaleX, scaleY);
+    const float scale    = std::clamp (rawScale, 0.75f, 1.35f);
+    const float offX     = std::max (0.0f, (static_cast<float> (getWidth())  - 1260.0f * scale) * 0.5f);
+    const float offY     = inSwitch ? 0.0f : std::max (0.0f, (static_cast<float> (getHeight()) - logH * scale) * 0.5f);
+    canvasRoot.setTransform (juce::AffineTransform::scale (scale).translated (offX, offY));
+
+    if (! inSwitch && std::abs (scale - pendingUiScale) > 0.003f)
     {
         pendingUiScale = scale;
         uiScaleDirty   = true;
@@ -5355,31 +4878,26 @@ void ShangriLabModernEditor::layoutControls()
     vuMeter.setBounds       (812, 6,  312, 56);
     vuModeBtn.setBounds     (1134, 20, 94, 26);
 
-    presetLbl.setBounds     (24,  73, 44,  22);
-    prevPresetBtn.setBounds (70,  73, 20,  22);
-    presetBox.setBounds     (92,  73, 166, 22);
-    nextPresetBtn.setBounds (260, 73, 20,  22);
-    presetMenuBtn.setBounds (284, 73, 40,  22);
+    presetLbl.setBounds     (26,  73, 46,  22);
+    prevPresetBtn.setBounds (74,  73, 22,  22);
+    presetBox.setBounds     (98,  73, 268, 22);
+    nextPresetBtn.setBounds (368, 73, 22,  22);
+    presetMenuBtn.setBounds (394, 73, 44,  22);
 
-    abABtn.setBounds        (334, 73, 21,  22);
-    morphBar.setBounds      (358, 73, 98,  22);
-    abBBtn.setBounds        (459, 73, 21,  22);
-    abCopyBtn.setBounds     (483, 73, 38,  22);
-    morphGlideBtn.setBounds (524, 73, 54,  22);
+    abABtn.setBounds        (452, 73, 24,  22);
+    abBBtn.setBounds        (478, 73, 24,  22);
+    abCopyBtn.setBounds     (504, 73, 36,  22);
 
-    undoBtn.setBounds       (584, 73, 21,  22);
-    redoBtn.setBounds       (607, 73, 21,  22);
+    snapCenterBtn.setBounds (558, 73, 102, 22);
+    link34Btn.setBounds     (666, 73, 80,  22);
+    centerSelBtn.setBounds  (752, 73, 90,  22);
+    rackStageBtn.setBounds  (558, 73, 196, 22);
 
-    snapCenterBtn.setBounds (638, 73, 90,  22);
-    link34Btn.setBounds     (733, 73, 71,  22);
-    centerSelBtn.setBounds  (809, 73, 79,  22);
-    rackStageBtn.setBounds  (638, 73, 168, 22);
-
-    hqModeBtn.setBounds     (902,  73, 118, 22);
-    tipsBtn.setBounds       (1026, 73, 66,  22);
-    viewRackBtn.setBounds   (1098, 73, 42,  22);
-    viewStudioBtn.setBounds (1142, 73, 48,  22);
-    viewStageBtn.setBounds  (1192, 73, 44,  22);
+    hqModeBtn.setBounds     (872,  73, 132, 22);
+    tipsBtn.setBounds       (1012, 73, 66,  22);
+    viewRackBtn.setBounds   (1086, 73, 44,  22);
+    viewStudioBtn.setBounds (1132, 73, 50,  22);
+    viewStageBtn.setBounds  (1184, 73, 48,  22);
 
     const bool isRack   = (viewMode == ModernViewMode::Rack);
     const bool isStage  = (viewMode == ModernViewMode::Stage);
