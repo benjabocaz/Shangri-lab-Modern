@@ -59,6 +59,7 @@ public:
     float getCompGrDb() const      { return consoleChain.getMainCompGrDb(); }
     float getLiveMorphPos() const  { return liveMorphPosAtomic.load (std::memory_order_relaxed); }
     float getPulseBarPhase() const { return pulseBarPhaseAtomic.load (std::memory_order_relaxed); }
+    bool  isPulseActive() const    { return pulseActiveAtomic.load (std::memory_order_relaxed); }
 
     void setSoloMask (std::uint8_t mask) { soloMask.store (mask & 0x0Fu, std::memory_order_relaxed); }
     std::uint8_t getSoloMask() const     { return soloMask.load (std::memory_order_relaxed); }
@@ -139,6 +140,7 @@ private:
     std::atomic<float> outputVuDb          { -60.0f };
     std::atomic<float> liveMorphPosAtomic  { 0.0f };
     std::atomic<float> pulseBarPhaseAtomic { 0.0f };
+    std::atomic<bool>  pulseActiveAtomic   { false };
     std::atomic<std::uint8_t> soloMask     { 0 };
     std::atomic<bool> monoCheckAtomic      { false };
     std::atomic<std::uint32_t> stateRevision { 0 };
