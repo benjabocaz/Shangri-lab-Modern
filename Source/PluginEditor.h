@@ -374,35 +374,6 @@ private:
 };
 
 //==============================================================================
-// ModernMorphBar (Barra VERSE A <-> CHORUS B con degradado celeste -> ambar)
-//==============================================================================
-class ModernMorphBar : public juce::Component,
-                       public juce::SettableTooltipClient,
-                       private juce::Timer
-{
-public:
-    explicit ModernMorphBar (ShangriLabModernProcessor& proc);
-
-    void paint (juce::Graphics& g) override;
-    void mouseDown (const juce::MouseEvent& e) override;
-    void mouseDrag (const juce::MouseEvent& e) override;
-    void mouseUp (const juce::MouseEvent& e) override;
-    void mouseDoubleClick (const juce::MouseEvent& e) override;
-    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
-
-private:
-    void timerCallback() override;
-    void setFromX (float x);
-
-    ShangriLabModernProcessor& processor;
-    std::unique_ptr<juce::ParameterAttachment> morphAtt;
-    float targetVal = 0.0f;
-    float displayedVal = 0.0f;
-    float lastPaintedVal = -1.0f;
-    bool isDragging = false;
-};
-
-//==============================================================================
 // ModernPulseScope (Visor en vivo GROOVE / PULSE clavado al compas BPM!)
 //==============================================================================
 class ModernPulseScope : public juce::Component, private juce::Timer
@@ -483,12 +454,10 @@ private:
     void openSavePresetDialog();
     void openImportPackDialog();
     void updateAbButtonsUI();
-    void updateUndoRedoButtonsUI();
     void syncUiPrefsFromState();
     void updateSoloButtonsUI();
     void updateSelectedStandButtonsUI (int selIdx);
     void updateStandModeLabels (bool mic2Dim, int farMode);
-    void updateMorphGlideButtonText (int glideIdx);
     void setActiveAirWeightTab (bool showWeight);
     void updateHqModeButtonText();
     void updateModeVisuals (int modeIdx);
@@ -512,7 +481,6 @@ private:
     ScaledCanvasRoot canvasRoot;
     ModernVuMeter vuMeter;
     Modern4MicStagePad roomPad;
-    ModernMorphBar morphBar;
     ModernPulseScope pulseScope;
     ModernAirWeightBadge airWeightBadge;
 
@@ -524,7 +492,6 @@ private:
     std::atomic<float>* pDelaySync = nullptr;
     std::atomic<float>* pMic2DimMode = nullptr;
     std::atomic<float>* pFarShiftMode = nullptr;
-    std::atomic<float>* pMorphGlide = nullptr;
     std::atomic<float>* pEqAir = nullptr;
     std::atomic<float>* pEqWeight = nullptr;
     std::array<std::atomic<float>*, 4> pEqSlotOn {};
@@ -536,6 +503,7 @@ private:
     float pendingUiScale = 1.0f;
     bool  uiScaleDirty = false;
     bool  isSwitchingViewMode = false;
+    int   viewSwitchGraceTicks = 0;
     bool  lastRoomOnUi = true;
     int   lastRoomIdxUi = -1;
     int activeEqSlot = 0;
@@ -553,11 +521,8 @@ private:
     bool lastDelaySyncState = true;
     bool lastMic2DimState = false;
     int lastFarModeState = 1;
-    int lastMorphGlideIdx = -1;
     bool showingWeightKnob = false;
     bool lastHqBtnState = true;
-    bool lastCanUndo = false;
-    bool lastCanRedo = false;
     int  lastAbSlotUi = -1;
     std::uint32_t lastStateRevision = 0;
     juce::String lastIrName;
@@ -582,9 +547,6 @@ private:
     juce::TextButton abABtn    { "A" };
     juce::TextButton abBBtn    { "B" };
     juce::TextButton abCopyBtn { "A>B" };
-    juce::TextButton morphGlideBtn { "1 BAR" };
-    ModernMiniIconButton undoBtn { "Undo", ModernMiniIconButton::IconType::Undo };
-    ModernMiniIconButton redoBtn { "Redo", ModernMiniIconButton::IconType::Redo };
     juce::ToggleButton monoCheckBtn { "MONO" };
     juce::ToggleButton ioLockBtn    { "IN/OUT LOCK" };
     juce::ToggleButton snapCenterBtn { "SNAP CENTER" };
