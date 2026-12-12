@@ -12,13 +12,20 @@
 // Lazy Loading de salas (Metro / Dry Booth) y 9 fuentes (~70% menos RAM UI!)
 // Se libera 100% automaticamente al cerrar el ultimo editor abierto.
 //==============================================================================
+enum class ModernViewMode : int
+{
+    Rack   = 0,
+    Studio = 1,
+    Stage  = 2
+};
+
 struct SharedModernAssets
 {
     SharedModernAssets();
 
     const juce::Image& getOrCreateKnobCapCache (int diameterPx);
     const juce::Image& getOrCreateVuFaceplate (int width, int height, bool showGR);
-    const juce::Image& getOrCreateEditorBg (int width, int height, bool stageExpanded);
+    const juce::Image& getOrCreateEditorBg (int width, int height, ModernViewMode viewMode);
     const juce::Image& getOrCreateStageRoomBg (int roomIdx, int width, int height);
 
     const juce::Image& getSourceImage (int idx);
@@ -37,11 +44,11 @@ private:
 
     std::array<int, 2> roomResIdx   { -1, -1 };
     std::array<int, 7> sourceResIdx { -1, -1, -1, -1, -1, -1, -1 };
-    std::array<int, 8> translationResIdx { -1, -1, -1, -1, -1, -1, -1, -1 };
+    std::array<int, 7> translationResIdx { -1, -1, -1, -1, -1, -1, -1 };
     int lineDirectResIdx = -1, frfrGuitarResIdx = -1, frfrBassResIdx = -1, audiophileResIdx = -1;
 
     std::array<juce::Image, 7> sourceImgs;
-    std::array<juce::Image, 8> translationImgs;
+    std::array<juce::Image, 7> translationImgs;
     juce::Image lineDirectImg, frfrGuitarImg, frfrBassImg, audiophileImg;
     std::map<int, juce::Image> knobCapCache;
 
@@ -49,9 +56,10 @@ private:
     int vuOutW = 0, vuOutH = 0;
     int vuGrW  = 0, vuGrH  = 0;
 
-    juce::Image bgNormal, bgExpanded;
+    juce::Image bgNormal, bgExpanded, bgRack;
     int bgNormW = 0, bgNormH = 0;
     int bgExpW  = 0, bgExpH  = 0;
+    int bgRackW = 0, bgRackH = 0;
 
     std::array<juce::Image, 4> stageRoomCache;
     std::array<int, 4> stageRoomW { 0, 0, 0, 0 }, stageRoomH { 0, 0, 0, 0 };
@@ -261,6 +269,7 @@ public:
     void setLinkFarMics (bool link) { linkFarMics = link; stageStaticDirty = true; repaint(); }
     bool isFarMicsLinked() const { return linkFarMics; }
     void setShowTipsOverlay (bool show) { showTipsOverlay = show; repaint(); }
+    void invalidateStage() { stageStaticDirty = true; repaint(); }
     void setSelectedStand (int idx);
     int getSelectedStand() const { return selectedStand; }
     void centerStand (int idx);
@@ -323,6 +332,7 @@ private:
     void drawWalnutStudioTable (juce::Graphics& g, float cx, float floorY, float frontW, float legH, float areaH, float alpha) const;
     void drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, int monitorIdx, bool mainStereo, float scale, float alpha) const;
     void drawTipsOverlay (juce::Graphics& g, juce::Rectangle<float> area, int sourceIdx) const;
+    void renderStageScene (juce::Graphics& g, int cw, int ch);
     void rebuildStageStaticCache (int w, int h);
 
     ShangriLabModernProcessor& processor;
@@ -412,6 +422,7 @@ private:
     int lastPat = -1;
     float lastDepth = -1.0f;
     bool lastOn = false;
+    bool lastActive = false;
 };
 
 //==============================================================================
@@ -481,6 +492,9 @@ private:
     void setActiveAirWeightTab (bool showWeight);
     void updateHqModeButtonText();
     void updateModeVisuals (int modeIdx);
+    void setViewMode (ModernViewMode nextMode);
+    void updateViewModeButtonsUI();
+    void updateRackStageStatusUI();
     void updateRightRackLabels (int chamberIdx, bool syncOn);
     void updateEqFreqLabelsForModel (int eqModelIdx);
     void setActiveEqSlot (int slotIdx);
@@ -504,6 +518,8 @@ private:
 
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pSource = nullptr;
+    std::atomic<float>* pRoom = nullptr;
+    std::atomic<float>* pRoomOn = nullptr;
     std::atomic<float>* pChamberType = nullptr;
     std::atomic<float>* pDelaySync = nullptr;
     std::atomic<float>* pMic2DimMode = nullptr;
@@ -515,8 +531,13 @@ private:
     std::array<std::atomic<float>*, 4> pEqSlotType {};
 
     std::unique_ptr<juce::FileChooser> fileChooser;
-    bool stageExpanded = false;
+    ModernViewMode viewMode = ModernViewMode::Studio;
     float lastSavedUiScale = 1.0f;
+    float pendingUiScale = 1.0f;
+    bool  uiScaleDirty = false;
+    bool  isSwitchingViewMode = false;
+    bool  lastRoomOnUi = true;
+    int   lastRoomIdxUi = -1;
     int activeEqSlot = 0;
     bool isSwitchingEqSlot = false;
     bool syncingFarGains = false;
@@ -571,7 +592,10 @@ private:
     juce::TextButton centerSelBtn    { "CENTER MIC" };
     juce::ToggleButton hqModeBtn     { "MIXING 2x HQ" };
     juce::TextButton tipsBtn         { "i TIPS" };
-    juce::TextButton expandStageBtn  { "EXPAND STAGE" };
+    juce::TextButton   viewRackBtn   { "RACK" };
+    juce::TextButton   viewStudioBtn { "STUDIO" };
+    juce::TextButton   viewStageBtn  { "STAGE" };
+    juce::ToggleButton rackStageBtn  { "STAGE ON: METRO" };
 
     juce::TextButton solo1Btn { "S" }, solo2Btn { "S" }, solo3Btn { "S" }, solo4Btn { "S" };
     juce::TextButton mic1SelBtn, mic2SelBtn, mic3SelBtn, mic4SelBtn;
