@@ -479,10 +479,11 @@ public:
 
         smoothCoeff = 1.0f - std::exp (-1.0f / (0.025f * fs));
         lfoInc      = 0.27f / fs; // 0.27 Hz triangular lento (sin efecto vibrato)
-        baseD1      = 0.0046f * fs;
-        baseD2      = 0.0068f * fs;
-        baseD3      = 0.0081f * fs;
-        baseD4      = 0.0099f * fs;
+        // Retardos base estrictamente simetricos L == R (estilo Roland SDD-320 -> 0 sesgo Haas a la izquierda!)
+        baseD1      = 0.0058f * fs;
+        baseD2      = 0.0058f * fs;
+        baseD3      = 0.0090f * fs;
+        baseD4      = 0.0090f * fs;
 
         reset();
     }
@@ -633,7 +634,7 @@ public:
         smoothCoeff   = 1.0f - std::exp (-1.0f / (0.025f * fs));
         sibAtkCoeff   = 1.0f - std::exp (-1.0f / (0.0015f * fs));
         sibRelCoeff   = 1.0f - std::exp (-1.0f / (0.0320f * fs));
-        safetyOffset4 = 0.0036f * fs; // Asimetria natural 3.6 ms L vs R (estilo H3000/AMS)
+        safetyOffset4 = 0.0f; // Retardos base simetricos L == R (0 sesgo Haas a la izquierda!)
         driftInc3     = juce::MathConstants<float>::twoPi * 0.16f / fs;
         driftInc4     = juce::MathConstants<float>::twoPi * 0.21f / fs;
 
@@ -805,7 +806,8 @@ public:
             if (isFormant)
             {
                 auto& bank = isInvert ? fmtDn : fmtUp;
-                s3 = bank[2].processSample (0, bank[1].processSample (0, bank[0].processSample (0, s3)));
+                const float rmsMatch = isInvert ? 1.06f : 0.94f; // Empareja RMS percibido FMT- vs FMT+
+                s3 = bank[2].processSample (0, bank[1].processSample (0, bank[0].processSample (0, s3))) * rmsMatch;
             }
             out3 = s3;
         }
@@ -829,7 +831,8 @@ public:
             if (isFormant)
             {
                 auto& bank = isInvert ? fmtUp : fmtDn;
-                s4 = bank[2].processSample (1, bank[1].processSample (1, bank[0].processSample (1, s4)));
+                const float rmsMatch = isInvert ? 0.94f : 1.06f; // Empareja RMS percibido FMT+ vs FMT-
+                s4 = bank[2].processSample (1, bank[1].processSample (1, bank[0].processSample (1, s4))) * rmsMatch;
             }
             out4 = s4;
         }
@@ -1783,14 +1786,15 @@ public:
 
         float lDuck = duckEnv;
         const float lDAtk = duckAtkCoeff, lDRel = duckRelCoeff;
-        const float midGain  = 0.5f * sendMix;
-        const float sideGain = 0.5f * stereoWidth * sendMix;
+        const float chBoost  = (modeIdx == 4) ? 1.0f : 1.65f; // +4.35 dB makeup real en Modern Plate & Glass Hall
+        const float midGain  = 0.5f * sendMix * chBoost;
+        const float sideGain = 0.5f * stereoWidth * sendMix * chBoost;
 
         for (int i = 0; i < numSamples; ++i)
         {
             const float dryRef = 0.5f * (std::abs (fL[i]) + std::abs (fR[i]));
             lDuck += ((dryRef > lDuck) ? lDAtk : lDRel) * (dryRef - lDuck);
-            const float duckGain = 1.0f / (1.0f + lDuck * 4.5f);
+            const float duckGain = 1.0f / (1.0f + lDuck * 1.70f);
 
             const float cL = sL[i] * duckGain;
             const float cR = sR[i] * duckGain;
@@ -1937,7 +1941,7 @@ struct ModernRoomConfig
     int modeIdx = 1;       // 0: Reverb (100% Wet), 1: Modern Stage
     int sourceIdx = 0;     // 0..9 (7: Line/Direct, 8: FRFR Cab, 9: Translation / Lo-Fi)
     int monitorModel = 0;  // 0..3 (3: Audiophile Hi-End)
-    int translationModel = 0; // 0..7 (Vinyl, Car, Club PA, Earbuds, Phone, Boombox, Radio, Megaphone)
+    int translationModel = 0; // 0..6 (Vinyl, Car, Earbuds, Phone, Boombox, Radio, Megaphone)
     int roomIdx = 0;       // 0: Metro / Glass, 1: Modern Dry Booth
     int wallsLive = 1;     // 0: Tight / Controlled, 1: Bright / Open
     bool phaseSafe = true;
@@ -2343,9 +2347,8 @@ public:
             case 8: srcHeightZ = 0.75f; sideErGain = 1.06f; floorErGain = 1.18f; proxMaxDb = 2.1f; break;
             case 9:
             {
-                const int tm = std::clamp (cfg.translationModel, 0, 7);
+                const int tm = std::clamp (cfg.translationModel, 0, 6);
                 if (tm == 1)      { srcHeightZ = 1.05f; sideErGain = 0.95f; floorErGain = 0.95f; proxMaxDb = 1.6f; } // Car Cabin
-                else if (tm == 2) { srcHeightZ = 1.45f; sideErGain = 1.12f; floorErGain = 1.08f; proxMaxDb = 1.8f; } // Club PA
                 else              { srcHeightZ = 1.00f; sideErGain = 0.94f; floorErGain = 0.96f; proxMaxDb = 1.8f; } // Table devices
                 break;
             }
@@ -2715,7 +2718,7 @@ public:
         std::array<std::array<StaticTap, 6>, 4> stStandErTap {};
         std::array<float, 4> stG {}, stDirW {}, stAmbW {}, stAirC {}, stLatScale {};
         const float pairSideDirScale = juce::jmap (pairW, 0.0f, 1.5f, 0.50f, 1.25f);
-        const bool isTransMono   = (srcMode == 9) && (cfg.translationModel == 6 || cfg.translationModel == 7 || ! doMainStereo);
+        const bool isTransMono   = (srcMode == 9) && (cfg.translationModel == 5 || cfg.translationModel == 6 || ! doMainStereo);
         const bool isMonoSrcFold = (((srcMode == 0 || srcMode == 7 || srcMode == 8) && ! doMainStereo) || srcMode == 4 || srcMode == 6 || isTransMono);
         const bool isMonCrossSrc = (srcMode == 3);
 
@@ -3019,7 +3022,7 @@ public:
                     {
                         float dL = 0.0f, dR = 0.0f;
                         mic2Dimension.processStereo (srcL, srcR, cfg.micX[1], smMicY[1], pairW, doPhaseSafe, dL, dR);
-                        const float g = smGain[1] * 0.80f;
+                        const float g = smGain[1] * 1.13f; // +3 dB makeup vs modos de sala
                         if (doMic2Eq)
                         {
                             mic2BufL[k] = dL * g;
@@ -3137,24 +3140,24 @@ public:
                         if (doMic3Eq || doMic4Eq)
                         {
                             mic3Buf[k]   = shift3Active ? sh3 : 0.0f;
-                            mic3PanLG[k] = shift3Active ? (smPanL[2] * smGain[2] * 0.74f) : 0.0f;
-                            mic3PanRG[k] = shift3Active ? (smPanR[2] * smGain[2] * 0.74f) : 0.0f;
+                            mic3PanLG[k] = shift3Active ? (smPanL[2] * smGain[2] * 1.05f) : 0.0f;
+                            mic3PanRG[k] = shift3Active ? (smPanR[2] * smGain[2] * 1.05f) : 0.0f;
                             mic4Buf[k]   = shift4Active ? sh4 : 0.0f;
-                            mic4PanLG[k] = shift4Active ? (smPanL[3] * smGain[3] * 0.74f) : 0.0f;
-                            mic4PanRG[k] = shift4Active ? (smPanR[3] * smGain[3] * 0.74f) : 0.0f;
+                            mic4PanLG[k] = shift4Active ? (smPanL[3] * smGain[3] * 1.05f) : 0.0f;
+                            mic4PanRG[k] = shift4Active ? (smPanR[3] * smGain[3] * 1.05f) : 0.0f;
                         }
                         else
                         {
                             float sL = 0.0f, sR = 0.0f;
                             if (shift3Active)
                             {
-                                const float g3 = smGain[2] * 0.74f;
+                                const float g3 = smGain[2] * 1.05f; // +3 dB makeup vs modos de sala
                                 sL += sh3 * smPanL[2] * g3;
                                 sR += sh3 * smPanR[2] * g3;
                             }
                             if (shift4Active)
                             {
-                                const float g4 = smGain[3] * 0.74f;
+                                const float g4 = smGain[3] * 1.05f; // +3 dB makeup vs modos de sala
                                 sL += sh4 * smPanL[3] * g4;
                                 sR += sh4 * smPanR[3] * g4;
                             }
