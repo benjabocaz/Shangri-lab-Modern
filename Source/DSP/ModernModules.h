@@ -692,9 +692,8 @@ private:
 };
 
 //==============================================================================
-// EP-1 GLUE & 7-PREAMP ENGINE v2.4 (Curva sedosa progresiva + Headroom limpio!)
-// 0: EP-1 Glue + Low Rec | 1: EP-1 Pure (0ms) | 2: Modern Clean (SS)
-// 3: Hi-Fi Tube | 4: Neve Class-A | 5: Pultec 12AX7 | 6: API 2520
+// EP-1 GLUE & 4-PREAMP ENGINE v2.6 (Enfocado y con Sub-Harmonic Bass!)
+// 0: EP-1 Glue + Low Rec | 1: EP-1 Glue | 2: Modern Clean | 3: Sub-Harmonic Bass
 //==============================================================================
 class EP1LinearStage
 {
@@ -734,7 +733,7 @@ public:
 
     void configure (int circuit, float glueAmount)
     {
-        const int c = std::clamp (circuit, 0, 6);
+        const int c = std::clamp (circuit, 0, 3);
         const float g = std::clamp (glueAmount, 0.0f, 1.0f);
         if (c == lastCircuit && std::abs (g - lastGlue) < 0.003f)
             return;
@@ -757,7 +756,6 @@ public:
             return;
         }
 
-        // Curva progresiva sedosa: 0.00..0.40 = pegamento sutil y limpio; >0.60 = caracter notorio
         const float gc = g * (0.45f + 0.55f * g);
         ep1OutTrim = 1.0f;
 
@@ -771,7 +769,7 @@ public:
             ep1PresFocus.setPeak (3400.0f, 1.7f * gc, 1.05f);
             ep1TapeLpf.setLowPass (juce::jmap (gc, 0.0f, 1.0f, 21000.0f, 11800.0f), 0.7071f);
         }
-        else if (c == 1) // EP-1 Pure (0ms)
+        else if (c == 1) // EP-1 Glue (0ms)
         {
             anyActive = true;
             useHeadAllPass = true;
@@ -782,35 +780,18 @@ public:
             ep1PresFocus.setPeak  (3400.0f, 1.7f * gc, 1.05f);
             ep1TapeLpf.setLowPass (juce::jmap (gc, 0.0f, 1.0f, 21000.0f, 11800.0f), 0.7071f);
         }
-        else if (c == 2) // Modern Clean (SS)
+        else if (c == 2) // Modern Clean
         {
             anyActive = true;
             ep1LowRecover.setLowShelf (85.0f, 0.55f * gc);
             ep1PresFocus.setPeak      (3100.0f, 0.65f * gc, 0.90f);
         }
-        else if (c == 3) // Hi-Fi Tube
+        else // 3: Sub-Harmonic Bass (sub limpio protegido + foco firme en 58 Hz; armonicos 85..360 Hz en etapa no-lineal!)
         {
             anyActive = true;
-            ep1LowRecover.setLowShelf (105.0f, 0.90f * gc);
-            ep1TapeLpf.setHighShelf   (11500.0f, 0.95f * gc);
-        }
-        else if (c == 4) // Neve Class-A (de Studios)
-        {
-            anyActive = true;
-            ep1LowRecover.setLowShelf (110.0f, 1.10f * gc);
-            ep1TapeLpf.setHighShelf   (14500.0f, -0.75f * gc);
-        }
-        else if (c == 5) // Pultec 12AX7 (de Studios)
-        {
-            anyActive = true;
-            ep1LowRecover.setLowShelf (72.0f, 0.95f * gc);
-            ep1TapeLpf.setHighShelf   (12000.0f, 0.85f * gc);
-        }
-        else // 6: API 2520 (de Studios)
-        {
-            anyActive = true;
-            ep1MidFocus.setPeak (1750.0f, 1.25f * gc, 0.85f);
-            ep1LowDip.setLowShelf (48.0f, -0.45f * gc);
+            ep1Hpf.setHighPass    (26.0f, 0.7071f);
+            ep1LowRecover.setPeak (58.0f,  1.4f * gc, 1.15f);
+            ep1LowDip.setPeak     (310.0f, -1.1f * gc, 1.20f);
         }
     }
 
@@ -908,13 +889,12 @@ public:
     {
         const double sr = sampleRate > 0.0 ? sampleRate : 88200.0;
         const float fs = static_cast<float> (sr);
-        dcCoeff       = std::exp (-juce::MathConstants<float>::twoPi * 5.0f / fs);
-        fluxCoeff     = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 85.0f / fs);
-        hystCoeff     = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 300.0f / fs);
-        sagAtkCoeff   = 1.0f - std::exp (-1.0f / (0.0030f * fs));
-        sagRelCoeff   = 1.0f - std::exp (-1.0f / (0.0550f * fs));
-        slewScale     = fs / 44100.0f;
-        invSlewScale  = 44100.0f / fs;
+        dcCoeff = std::exp (-juce::MathConstants<float>::twoPi * 5.0f / fs);
+
+        // Generador dedicado de armonicos en graves (<135 Hz -> 2do + 3er armonico filtrado en 85..360 Hz!)
+        subSplit.prepare (sr, 135.0f);
+        subHarmHp.prepare (sr); subHarmHp.setHighPass (85.0f,  0.72f);
+        subHarmLp.prepare (sr); subHarmLp.setLowPass  (360.0f, 0.72f);
         reset();
     }
 
@@ -922,10 +902,9 @@ public:
     {
         dcIn.fill (0.0f);
         dcOut.fill (0.0f);
-        fluxState.fill (0.0f);
-        hystState.fill (0.0f);
-        sagEnv.fill (0.0f);
-        slewState.fill (0.0f);
+        subSplit.reset();
+        subHarmHp.reset();
+        subHarmLp.reset();
     }
 
     void processStereoBlock (float* L, float* R, size_t numSamples, int circuit, float glueAmount) noexcept
@@ -933,12 +912,11 @@ public:
         const float g = std::clamp (glueAmount, 0.0f, 1.0f);
         if (g <= 0.003f || numSamples == 0) return;
 
-        // Curva progresiva sedosa: cero distorsion accidental a 0.20..0.35!
         const float gc = g * (0.40f + 0.60f * g);
         const float lDcC = dcCoeff;
         float* ptrs[2] { L, R };
 
-        if (circuit == 0 || circuit == 1) // EP-1 Tape / Preamp Glue (limpio y compacto)
+        if (circuit == 0 || circuit == 1) // EP-1 Glue + Low Rec / EP-1 Glue
         {
             const float pre   = 0.22f + gc * 0.28f;
             const float bias  = 0.018f * gc;
@@ -959,7 +937,7 @@ public:
                 dcIn[c] = lIn; dcOut[c] = lOut;
             }
         }
-        else if (circuit == 2) // Modern Clean (SS) — ultra transparente con sheen sutil
+        else if (circuit == 2) // Modern Clean
         {
             const float pre    = 1.0f + gc * 1.10f;
             const float invPre = 1.0f / pre;
@@ -979,20 +957,31 @@ public:
                 dcIn[c] = lIn; dcOut[c] = lOut;
             }
         }
-        else if (circuit == 3) // Hi-Fi Tube — armonico par dulce y sedoso
+        else // 3: Sub-Harmonic Bass (2do + 3er armonico musical desde <135 Hz, sumado en fase sobre el sub!)
         {
-            const float pre   = 1.0f + gc * 1.35f;
-            const float bias  = 0.14f * gc;
-            const float bTanh = AnalogDspFast::fastTanh (bias);
-            const float invPS = 1.0f / (pre * std::max (0.25f, 1.0f - bTanh * bTanh));
+            const float harmMix  = 0.16f + gc * 0.64f;
+            const float drv3     = 1.65f + gc * 2.40f;
+            const float bias2    = 0.28f + gc * 0.24f;
+            const float bTanh    = AnalogDspFast::fastTanh (bias2);
+            const float slope2   = drv3 * std::max (0.25f, 1.0f - bTanh * bTanh);
+            const float bodyTrim = 1.0f / (1.0f + gc * 0.22f);
 
             for (size_t c = 0; c < 2; ++c)
             {
+                const int ch = static_cast<int> (c);
                 float* data = ptrs[c];
                 float lIn = dcIn[c], lOut = dcOut[c];
                 for (size_t i = 0; i < numSamples; ++i)
                 {
-                    const float y  = (AnalogDspFast::fastTanh (data[i] * pre + bias) - bTanh) * invPS;
+                    const float x = data[i];
+                    float subBand = 0.0f, restBand = 0.0f;
+                    subSplit.processSample (ch, x, subBand, restBand);
+
+                    const float evenH  = (AnalogDspFast::fastTanh (subBand * drv3 + bias2) - bTanh) - subBand * slope2;
+                    const float oddH   = AnalogDspFast::fastTanh (subBand * (drv3 * 1.15f)) - subBand * 0.85f;
+                    const float cleanH = subHarmLp.processSample (ch, subHarmHp.processSample (ch, 0.68f * evenH + 0.42f * oddH));
+
+                    const float y  = ((subBand - restBand) + cleanH * harmMix) * bodyTrim;
                     const float dc = y - lIn + lDcC * lOut;
                     lIn = y; lOut = dc;
                     data[i] = dc;
@@ -1000,115 +989,13 @@ public:
                 dcIn[c] = lIn; dcOut[c] = lOut;
             }
         }
-        else if (circuit == 4) // Neve Class-A (de Studios — transformador Marinair sedoso)
-        {
-            const float pre      = 1.0f + gc * 1.45f;
-            const float invPre   = 1.0f / pre;
-            const float fluxAdd  = 0.095f * gc;
-            const float magMul   = 1.0f + gc * 1.20f;
-            const float invFlux  = 1.0f / (1.0f + gc * 1.05f);
-            const float bias0    = 0.11f * gc;
-            const float biasSag  = 0.03f * gc;
-
-            for (size_t c = 0; c < 2; ++c)
-            {
-                float* data = ptrs[c];
-                float lFlux = fluxState[c], lHyst = hystState[c], lSag = sagEnv[c];
-                float lIn = dcIn[c], lOut = dcOut[c];
-                for (size_t i = 0; i < numSamples; ++i)
-                {
-                    const float x = data[i];
-                    const float ax = std::abs (x);
-                    lSag  += ((ax > lSag) ? sagAtkCoeff : sagRelCoeff) * (ax - lSag);
-                    lFlux += fluxCoeff * (x - lFlux);
-                    const float satFlux = AnalogDspFast::fastTanh (lFlux * magMul) * invFlux;
-                    lHyst += hystCoeff * (satFlux - lHyst);
-                    const float coreFlux = 0.65f * satFlux + 0.35f * lHyst;
-
-                    const float bias  = bias0 + biasSag * lSag;
-                    const float bTanh = AnalogDspFast::fastTanh (bias);
-                    const float slope = std::max (0.25f, 1.0f - bTanh * bTanh);
-                    const float y     = (AnalogDspFast::fastTanh ((x + coreFlux * fluxAdd) * pre + bias) - bTanh) * (invPre / slope);
-                    const float dc    = y - lIn + lDcC * lOut;
-                    lIn = y; lOut = dc;
-                    data[i] = dc;
-                }
-                fluxState[c] = lFlux; hystState[c] = lHyst; sagEnv[c] = lSag;
-                dcIn[c] = lIn; dcOut[c] = lOut;
-            }
-        }
-        else if (circuit == 5) // Pultec 12AX7 (de Studios — valvula calida con sag suave)
-        {
-            const float preBase = 1.0f + gc * 1.50f;
-            const float sagMul  = 0.22f * gc;
-            const float fluxAdd = 0.08f * gc;
-            const float magMul  = 1.0f + gc * 1.10f;
-            const float invFlux = 1.0f / (1.0f + gc * 0.95f);
-            const float bias    = 0.16f * gc;
-            const float bTanh   = AnalogDspFast::fastTanh (bias);
-            const float invS    = 1.0f / std::max (0.25f, 1.0f - bTanh * bTanh);
-
-            for (size_t c = 0; c < 2; ++c)
-            {
-                float* data = ptrs[c];
-                float lFlux = fluxState[c], lHyst = hystState[c], lSag = sagEnv[c];
-                float lIn = dcIn[c], lOut = dcOut[c];
-                for (size_t i = 0; i < numSamples; ++i)
-                {
-                    const float x = data[i];
-                    const float ax = std::abs (x);
-                    lSag  += ((ax > lSag) ? sagAtkCoeff : sagRelCoeff) * (ax - lSag);
-                    lFlux += fluxCoeff * (x - lFlux);
-                    const float satFlux = AnalogDspFast::fastTanh (lFlux * magMul) * invFlux;
-                    lHyst += hystCoeff * (satFlux - lHyst);
-                    const float coreFlux = 0.65f * satFlux + 0.35f * lHyst;
-
-                    const float pre = preBase / (1.0f + lSag * sagMul);
-                    const float y   = (AnalogDspFast::fastTanh ((x + coreFlux * fluxAdd) * pre + bias) - bTanh) * (invS / pre);
-                    const float dc  = y - lIn + lDcC * lOut;
-                    lIn = y; lOut = dc;
-                    data[i] = dc;
-                }
-                fluxState[c] = lFlux; hystState[c] = lHyst; sagEnv[c] = lSag;
-                dcIn[c] = lIn; dcOut[c] = lOut;
-            }
-        }
-        else // 6: API 2520 (de Studios — op-amp discreto punchy y limpio)
-        {
-            const float pre        = 1.0f + gc * 1.55f;
-            const float invPre     = 1.0f / pre;
-            const float maxSlew    = juce::jmap (gc, 0.0f, 1.0f, 0.85f, 0.32f);
-            const float slewInMul  = slewScale / maxSlew;
-            const float slewOutMul = maxSlew * invSlewScale;
-
-            for (size_t c = 0; c < 2; ++c)
-            {
-                float* data = ptrs[c];
-                float lSlew = slewState[c], lIn = dcIn[c], lOut = dcOut[c];
-                for (size_t i = 0; i < numSamples; ++i)
-                {
-                    const float x     = data[i];
-                    const float delta = x - lSlew;
-                    lSlew += AnalogDspFast::fastTanh (delta * slewInMul) * slewOutMul;
-                    const float xIn   = lSlew * pre;
-                    const float y     = (xIn / std::sqrt (1.0f + 0.52f * xIn * xIn)) * invPre;
-                    const float dc    = y - lIn + lDcC * lOut;
-                    lIn = y; lOut = dc;
-                    data[i] = dc;
-                }
-                slewState[c] = lSlew;
-                dcIn[c] = lIn; dcOut[c] = lOut;
-            }
-        }
     }
 
 private:
-    float dcCoeff = 0.9996f, fluxCoeff = 0.01f, hystCoeff = 0.02f;
-    float sagAtkCoeff = 0.004f, sagRelCoeff = 0.0003f;
-    float slewScale = 1.0f, invSlewScale = 1.0f;
+    float dcCoeff = 0.9996f;
     std::array<float, 2> dcIn { 0.0f, 0.0f }, dcOut { 0.0f, 0.0f };
-    std::array<float, 2> fluxState { 0.0f, 0.0f }, hystState { 0.0f, 0.0f };
-    std::array<float, 2> sagEnv { 0.0f, 0.0f }, slewState { 0.0f, 0.0f };
+    LR2SplitStereo subSplit;
+    StereoBiquad subHarmHp, subHarmLp;
 };
 
 //==============================================================================
@@ -1349,7 +1236,7 @@ public:
         isFrfr = false;
         keepStereo = false;
         configuredSrcIdx = sourceIdx;
-        configuredSubIdx = std::clamp (subTypeIdx, 0, 3);
+        configuredSubIdx = std::clamp (subTypeIdx, 0, 2);
         cabDrive = std::clamp (driveAmount, 0.0f, 1.0f);
 
         for (size_t ch = 0; ch < 2; ++ch)
@@ -1657,7 +1544,7 @@ private:
 };
 
 //==============================================================================
-// Modelado de Monitores Modernos v2.5 (Hi-Fi Ref, NS-10, Club Sub, Audiophile Hi-End)
+// Modelado de Monitores Modernos v2.6 (0: Hi-Fi Ref, 1: NS-10, 2: Audiophile Hi-End)
 // - PHASE SAFE ON: 100% coherencia de fase L/R (0 ms retardo, 0 comb en MONO)
 // - PHASE SAFE OFF: en Audiophile activa crossfeed acustico de torres (0.18 ms ITD)
 //==============================================================================
@@ -1703,7 +1590,7 @@ public:
         active = isMonitorSource;
         if (! active) return;
 
-        model = std::clamp (monitorIdx, 0, 3);
+        model = std::clamp (monitorIdx, 0, 2);
         drive = std::clamp (driveAmount, 0.0f, 1.0f);
         phaseSafe = phaseSafeMode;
 
@@ -1729,15 +1616,7 @@ public:
             midDip.setPeak     (380.0f, -1.4f, 1.15f);
             hornNotch.setPeak  (5200.0f, -1.2f, 2.4f);
         }
-        else if (model == 2)
-        {
-            xoverHz = 1700.0f;
-            hpf.setHighPass    (42.0f, 0.80f);
-            boxRes.setPeak     (75.0f, 2.2f, 1.4f);
-            midDip.setPeak     (480.0f, -1.4f, 1.2f);
-            hornNotch.setPeak  (6400.0f, -1.5f, 2.8f);
-        }
-        else // 3: Audiophile Hi-End (B&W 800 Diamond / VSX Audiophile Reference)
+        else // 2: Audiophile Hi-End (B&W 800 Diamond / VSX Audiophile Reference)
         {
             xoverHz     = 350.0f;
             xover2Hz    = 3800.0f;
@@ -1771,12 +1650,7 @@ public:
             hornPeak.setPeak (1700.0f, juce::jmap (offAx, 0.0f, 1.0f, 3.0f, 1.5f), 0.95f);
             lpf.setLowPass   (juce::jmap (offAx, 0.0f, 1.0f, 13200.0f, 8200.0f), 0.74f);
         }
-        else if (model == 2)
-        {
-            hornPeak.setPeak (2900.0f, juce::jmap (offAx, 0.0f, 1.0f, 2.6f, 0.8f), 1.2f);
-            lpf.setLowPass   (juce::jmap (offAx, 0.0f, 1.0f, 15200.0f, 9200.0f), 0.75f);
-        }
-        else // 3: Audiophile Hi-End (Tweeter de diamante + Kevlar/cobre revelador)
+        else // 2: Audiophile Hi-End (Tweeter de diamante + Kevlar/cobre revelador)
         {
             hornPeak.setPeak   (2300.0f, juce::jmap (offAx, 0.0f, 1.0f, 0.70f, 0.15f), 0.90f);
             airShelf.setHighShelf (14500.0f, juce::jmap (offAx, 0.0f, 1.0f, 1.80f, 0.30f));
@@ -1846,19 +1720,7 @@ public:
                     y = (x * paperComp * g) / std::sqrt (1.0f + 0.34f * x * x * g * g);
                     y *= normNs10;
                 }
-                else if (model == 2)
-                {
-                    lHi += highCoeff * (x - lHi);
-                    const float highs = x - lHi;
-                    const float absH  = std::abs (highs);
-                    lHEnv += ((absH > lHEnv) ? atkCoeff : relCoeff) * (absH - lHEnv);
-
-                    const float hornDrive = 1.08f + drive * 0.58f + lHEnv * 0.80f;
-                    const float satHighs  = AnalogDspFast::fastTanh (highs * hornDrive) / hornDrive;
-                    const float lowsComp  = lHi / (1.0f + lEnv * 0.36f);
-                    y = lowsComp + satHighs;
-                }
-                else // 3: Audiophile Hi-End (Etapa Clase-A sedosa + excursion ultra controlada)
+                else // 2: Audiophile Hi-End (Etapa Clase-A sedosa + excursion ultra controlada)
                 {
                     const float sag = 1.0f / (1.0f + lEnv * 0.08f);
                     const float xIn = x * classAGain * sag;
@@ -1949,16 +1811,14 @@ private:
 };
 
 //==============================================================================
-// TranslationVoicingStage v2.5.1 (Identidades fisicas 100% diferenciadas)
-// 8 modelos fisicos en 1 pool fijo (< 8 KB RAM, 0 ms latencia, < 0.4% CPU):
-// 0: Vinyl Player     (42 Hz - 10.2 kHz ST / 75 Hz - 7.4 kHz Mono, wow ~3c + crackle sutil audible)
-// 1: Car Cabin (SUV)  (30 Hz - 14.8 kHz, cabin gain 52 Hz + puerta 115 Hz + hoyo tapiz 320 Hz)
-// 2: Club PA (Stacks) (32 Hz - 16.5 kHz, sub MONO <105 Hz + hueco 220 Hz + horn titanio)
-// 3: Earbuds (Open)   (105 Hz - 15.8 kHz, graves delgados + in-head ancho + brillo 3.2/8.5 kHz)
-// 4: Smartphone       (500 Hz - 8.2 kHz 24dB/oct, carcasa estrecha 1.05/2.3 kHz, 90% mono + DSP lim)
-// 5: Boombox / BT     (65 Hz - 13.8 kHz, joroba radiadores 92 Hz + Dynamic Bass Protection pumping)
-// 6: Vintage Radio AM (230 Hz - 3.6 kHz 24dB/oct, nogal 420 Hz + cono 4" + triodo + estatica AM)
-// 7: Megaphone (Horn) (620 Hz - 5.0 kHz 24dB/oct, hueco + formantes + clipping + resonador metalico)
+// TranslationVoicingStage v2.6.0 (7 sistemas fisicos inconfundibles)
+// 0: Vinyl Player     (42 Hz - 11.4 kHz ST / 75 Hz - 7.8 kHz Mono, calidez + aire de aguja + wow ~3c + crackle)
+// 1: Car Cabin (SUV)  (30 Hz - 11.2 kHz, cabina cerrada real: 54 Hz + puertas 128 Hz + tapiz -4.8 dB @ 360 Hz + vidrio)
+// 2: Earbuds (Open)   (105 Hz - 15.8 kHz, graves delgados + in-head ancho + brillo 3.2/8.5 kHz)
+// 3: Smartphone       (500 Hz - 8.2 kHz 24dB/oct, carcasa estrecha 1.05/2.3 kHz, 90% mono + DSP lim)
+// 4: Boombox / BT     (65 Hz - 13.8 kHz, joroba radiadores 92 Hz + Dynamic Bass Protection pumping)
+// 5: Vintage Radio AM (230 Hz - 3.6 kHz 24dB/oct, nogal 420 Hz + cono 4" + triodo + estatica AM)
+// 6: Megaphone (Horn) (620 Hz - 5.0 kHz 24dB/oct, hueco + formantes + clipping + resonador metalico)
 //==============================================================================
 class TranslationVoicingStage
 {
@@ -1979,7 +1839,6 @@ public:
         lpf1.prepare (sr); lpf2.prepare (sr);
 
         vinylMonoSplit.prepare (sr, 140.0f);
-        club3Band.prepare      (sr, 105.0f, 2200.0f);
         phoneBassSplit.prepare (sr, 300.0f);
         phoneHarmBp.prepare    (sr); phoneHarmBp.setBandPass (680.0f,  1.15f);
         crackleBp.prepare      (sr); crackleBp.setBandPass   (3200.0f, 0.85f);
@@ -1994,8 +1853,7 @@ public:
         wowInc     = juce::MathConstants<float>::twoPi * 0.555f / fs;
         flutterInc = juce::MathConstants<float>::twoPi * 3.80f  / fs;
 
-        carLpCoeff   = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 4800.0f / fs);
-        clubLpCoeff  = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 3200.0f / fs);
+        carLpCoeff   = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 3600.0f / fs);
         phoneLpCoeff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 4200.0f / fs);
 
         reset();
@@ -2009,7 +1867,6 @@ public:
         b1.reset();   b2.reset();   b3.reset();   b4.reset();
         lpf1.reset(); lpf2.reset();
         vinylMonoSplit.reset();
-        club3Band.reset();
         phoneBassSplit.reset();
         phoneHarmBp.reset();
         crackleBp.reset();
@@ -2030,7 +1887,7 @@ public:
     void configure (bool isTransSource, int transModelIdx, float driveAmount,
                     float offAxisNorm, bool stereoFlag, bool phaseSafeMode)
     {
-        const int nextModel = std::clamp (transModelIdx, 0, 7);
+        const int nextModel = std::clamp (transModelIdx, 0, 6);
         const bool wasActive = active;
         active = isTransSource;
         if (! active)
@@ -2058,48 +1915,38 @@ public:
 
         switch (model)
         {
-            case 0: // Vinyl Player (LP 33 1/3 Stereo / 45 RPM Mono — calido y organico incluso en voces!)
+            case 0: // Vinyl Player
                 if (stereoMode)
                 {
                     hpf1.setHighPass (42.0f, 0.72f);
-                    b1.setPeak       (110.0f,  2.4f, 0.85f);
-                    b2.setPeak       (550.0f,  1.6f, 0.80f);
-                    b3.setPeak       (3400.0f,-1.5f, 1.15f);
-                    b4.setPeak       (7800.0f, 1.6f, 2.20f);
+                    b1.setPeak       (110.0f,  2.2f, 0.85f);
+                    b2.setPeak       (550.0f,  1.4f, 0.80f);
+                    b3.setPeak       (3400.0f,-1.0f, 1.15f);
+                    b4.setPeak       (8400.0f, 2.0f, 1.95f);
                     outTrim = 0.96f;
                 }
                 else
                 {
                     hpf1.setHighPass (75.0f, 0.78f);
                     b1.setPeak       (160.0f,  2.2f, 0.90f);
-                    b2.setPeak       (880.0f,  3.0f, 0.90f);
-                    b3.setPeak       (3800.0f,-1.8f, 1.20f);
+                    b2.setPeak       (880.0f,  2.8f, 0.90f);
+                    b3.setPeak       (3800.0f,-1.5f, 1.20f);
                     outTrim = 0.95f;
                 }
                 break;
 
-            case 1: // Car Cabin (SUV — cabin gain 52 Hz + puerta 115 Hz + absorcion tapiz 320 Hz + parabrisas)
+            case 1: // Car Cabin (SUV — encierro real de cabina)
                 useAp1 = true; useAp2 = true;
-                ap1Hz = 180.0f; ap2Hz = 2800.0f;
-                hpf1.setHighPass (30.0f, 0.85f);
-                b1.setPeak       (52.0f,   4.0f, 1.15f);
-                b2.setPeak       (115.0f,  2.4f, 1.35f);
-                b3.setPeak       (320.0f, -3.5f, 1.05f);
-                b4.setPeak       (2400.0f, 2.4f, 1.25f);
-                outTrim = 0.85f;
+                ap1Hz = 155.0f; ap2Hz = 2400.0f;
+                hpf1.setHighPass (30.0f, 0.86f);
+                b1.setPeak       (54.0f,   4.8f, 1.10f);
+                b2.setPeak       (128.0f,  3.8f, 1.45f);
+                b3.setPeak       (360.0f, -4.8f, 1.00f);
+                b4.setPeak       (2150.0f, 3.0f, 1.35f);
+                outTrim = 0.82f;
                 break;
 
-            case 2: // Club PA (Line Array + Dual-18 Subs — pecho 50 Hz + hueco barro 220 Hz + horn)
-                hpf1.setHighPass (32.0f, 0.80f);
-                hpf2.setHighPass (30.0f, 0.7071f);
-                b1.setPeak       (50.0f,   4.2f, 1.15f);
-                b2.setPeak       (220.0f, -3.2f, 1.15f);
-                b3.setPeak       (2850.0f, 2.8f, 1.05f);
-                b4.setPeak       (7500.0f, 1.6f, 1.10f);
-                outTrim = 0.84f;
-                break;
-
-            case 3: // Earbuds / Semi-Open (AirPods-style — graves delgados sin sub + canal auditivo cristalino!)
+            case 2: // Earbuds / Semi-Open
                 hpf1.setHighPass (105.0f, 0.68f);
                 b1.setPeak       (180.0f, -2.5f, 0.90f);
                 b2.setPeak       (520.0f, -1.8f, 1.10f);
@@ -2108,7 +1955,7 @@ public:
                 outTrim = 0.92f;
                 break;
 
-            case 4: // Smartphone Speaker (500 Hz - 8.2 kHz 24dB/oct — carcasa chica, estrecha, 90% mono!)
+            case 3: // Smartphone Speaker
                 hpf1.setHighPass (500.0f, 0.85f);
                 hpf2.setHighPass (480.0f, 0.62f);
                 b1.setPeak       (1050.0f, 4.2f, 1.90f);
@@ -2118,7 +1965,7 @@ public:
                 outTrim = 1.18f;
                 break;
 
-            case 5: // Boombox / BT Speaker (muere bajo 65 Hz, joroba radiadores pasivos 92 Hz + pumping!)
+            case 4: // Boombox / BT Speaker
                 hpf1.setHighPass (65.0f, 0.90f);
                 hpf2.setHighPass (62.0f, 0.65f);
                 b1.setPeak       (92.0f,   4.8f, 1.45f);
@@ -2128,7 +1975,7 @@ public:
                 outTrim = 0.85f;
                 break;
 
-            case 6: // Vintage Radio (AM Tube — caja madera nogal 420 Hz, cono 4" 1.4 kHz, oscuro >3.6 kHz)
+            case 5: // Vintage Radio (AM Tube)
                 hpf1.setHighPass (230.0f, 0.84f);
                 hpf2.setHighPass (215.0f, 0.62f);
                 b1.setPeak       (420.0f,  4.0f, 2.10f);
@@ -2137,7 +1984,7 @@ public:
                 outTrim = 1.05f;
                 break;
 
-            default: // 7: Megaphone (Bullhorn — hueco sin cuerpo <620 Hz, nasal agresivo + notch anti-dolor)
+            default: // 6: Megaphone (Bullhorn)
                 hpf1.setHighPass (620.0f, 0.88f);
                 hpf2.setHighPass (580.0f, 0.64f);
                 b1.setPeak       (1150.0f, 5.0f, 2.80f);
@@ -2153,12 +2000,12 @@ public:
         const float t2 = std::tan (juce::MathConstants<float>::pi * ap2Hz / fs);
         ap2Coeff = (t2 - 1.0f) / (t2 + 1.0f);
 
-        if (model == 4 || model == 7) // Smartphone / Megaphone (limitador rapido)
+        if (model == 3 || model == 6)
         {
             dynAtkCoeff = 1.0f - std::exp (-1.0f / (0.0010f * fs));
             dynRelCoeff = 1.0f - std::exp (-1.0f / (0.0360f * fs));
         }
-        else if (model == 6) // Vintage Radio Tube
+        else if (model == 5)
         {
             dynAtkCoeff = 1.0f - std::exp (-1.0f / (0.0040f * fs));
             dynRelCoeff = 1.0f - std::exp (-1.0f / (0.0850f * fs));
@@ -2179,41 +2026,42 @@ public:
 
         switch (model)
         {
-            case 0: // Vinyl (24 dB/oct rolloff suave de aguja -> cambio tonal inmediato en voces y masters)
+            case 0: // Vinyl (~11.4 kHz ST / 7.8 kHz Mono)
             {
-                const float c1 = stereoMode ? juce::jmap (offAx, 0.0f, 1.0f, 10200.0f, 7000.0f)
-                                            : juce::jmap (offAx, 0.0f, 1.0f,  7400.0f, 5200.0f);
-                lpf1.setLowPass (c1, 0.76f);
-                lpf2.setLowPass (c1 * 1.22f, 0.64f);
+                const float c1 = stereoMode ? juce::jmap (offAx, 0.0f, 1.0f, 11400.0f, 7800.0f)
+                                            : juce::jmap (offAx, 0.0f, 1.0f,  7800.0f, 5400.0f);
+                lpf1.setLowPass (c1, 0.72f);
+                lpf2.setLowPass (c1 * 1.28f, 0.62f);
                 break;
             }
-            case 1: // Car Cabin
-                lpf1.setLowPass (juce::jmap (offAx, 0.0f, 1.0f, 14800.0f,  9800.0f), 0.72f);
+            case 1: // Car Cabin (11.2 kHz 24 dB/oct)
+            {
+                const float cut = juce::jmap (offAx, 0.0f, 1.0f, 11200.0f, 7600.0f);
+                lpf1.setLowPass (cut, 0.76f);
+                lpf2.setLowPass (cut * 1.18f, 0.64f);
                 break;
-            case 2: // Club PA
-                lpf1.setLowPass (juce::jmap (offAx, 0.0f, 1.0f, 16500.0f,  9500.0f), 0.74f);
-                break;
-            case 3: // Earbuds (brillo abierto in-ear)
+            }
+            case 2: // Earbuds
                 lpf1.setLowPass (juce::jmap (offAx, 0.0f, 1.0f, 15800.0f, 11200.0f), 0.70f);
                 break;
-            case 4: // Smartphone (techo cerrado 8.2 kHz 24 dB/oct -> cero aire Hi-Fi!)
+            case 3: // Smartphone
             {
                 const float cut = juce::jmap (offAx, 0.0f, 1.0f, 8200.0f, 5800.0f);
                 lpf1.setLowPass (cut, 0.80f);
                 lpf2.setLowPass (cut * 1.15f, 0.64f);
                 break;
             }
-            case 5: // Boombox
+            case 4: // Boombox
                 lpf1.setLowPass (juce::jmap (offAx, 0.0f, 1.0f, 13800.0f,  8800.0f), 0.76f);
                 break;
-            case 6: // Vintage Radio (AM 24 dB/oct IF LPF)
+            case 5: // Vintage Radio
             {
                 const float cut = juce::jmap (offAx, 0.0f, 1.0f, 3600.0f, 2400.0f);
                 lpf1.setLowPass (cut, 0.84f);
                 lpf2.setLowPass (cut * 1.06f, 0.65f);
                 break;
             }
-            default: // 7: Megaphone
+            default: // 6: Megaphone
             {
                 const float cut = juce::jmap (offAx, 0.0f, 1.0f, 5000.0f, 3500.0f);
                 lpf1.setLowPass (cut, 0.82f);
@@ -2233,16 +2081,15 @@ public:
         auto* R = buffer.getWritePointer (1);
         const float fs = static_cast<float> (sr);
 
-        const bool forceMono = (model == 6 || model == 7)
-                            || ((model == 0 || model == 4 || model == 5) && ! stereoMode);
+        const bool forceMono = (model == 5 || model == 6)
+                            || ((model == 0 || model == 3 || model == 4) && ! stereoMode);
         if (forceMono)
         {
             for (int i = 0; i < numSamples; ++i)
                 L[i] = R[i] = 0.5f * (L[i] + R[i]);
         }
 
-        // Smartphone: pista sutil psicoacustica de bajo hacia 680 Hz (sugiere el bombo sin devolver graves reales)
-        if (model == 4)
+        if (model == 3)
         {
             const float harmAmt = 0.10f + drive * 0.10f;
             for (int i = 0; i < numSamples; ++i)
@@ -2316,7 +2163,7 @@ public:
             return buf[i0] + f * (buf[i1] - buf[i0]);
         };
 
-        if (model == 0) // VINYL PLAYER (wow organico ~3c, pinch warmth, crackle sutil audible con auto-gate)
+        if (model == 0) // VINYL PLAYER
         {
             constexpr float twoPi = juce::MathConstants<float>::twoPi;
             const float baseD = 0.0045f * fs;
@@ -2326,7 +2173,7 @@ public:
             const float crackleGain   = crackleAmt * 0.0220f;
             const float surfaceGain   = crackleAmt * 0.0014f;
             const float crackleRate   = (2.2f + crackleAmt * 5.0f) / fs;
-            const float pinchAmt      = 0.22f + drive * 0.45f;
+            const float pinchAmt      = 0.20f + drive * 0.42f;
             const float bodySat       = 1.06f + drive * 0.34f;
             const float invBodySat    = 1.0f / bodySat;
 
@@ -2342,7 +2189,6 @@ public:
                 lGate += ((inLvl > lGate) ? gateAtkCoeff : gateRelCoeff) * (inLvl - lGate);
                 const float activeGate = std::clamp ((lGate - 0.00008f) * 280.0f, 0.0f, 1.0f);
 
-                // Filtro eliptico de surco (<140 Hz MONO) con LR2 emparejado en Mid y Side -> 0 muesca de fase!
                 if (stereoMode)
                 {
                     const float mid  = 0.5f * (xL + xR);
@@ -2351,12 +2197,11 @@ public:
                     vinylMonoSplit.processSample (0, mid,  mLo, mHi);
                     vinylMonoSplit.processSample (1, side, sLo, sHi);
                     const float outMid  = mLo - mHi;
-                    const float outSide = (-sHi) * 0.88f; // diafonia resistiva de capsula MM (~-24 dB, 0 ms)
+                    const float outSide = (-sHi) * 0.88f;
                     xL = outMid + outSide;
                     xR = outMid - outSide;
                 }
 
-                // Serie pura compartida L & R (mismo plato giratorio -> 0 grados desfase L/R!)
                 bufL[wp] = xL;
                 bufR[wp] = xR;
 
@@ -2369,16 +2214,14 @@ public:
                 float yR = readHermite (bufR, wp, dTap);
                 wp = (wp + 1u) & lMask;
 
-                // Calidez de capsula + pinch-effect en agudos > 3.4 kHz (redondea "S" y platillos)
                 lHi0 += hiDetCoeff * (yL - lHi0);
                 lHi1 += hiDetCoeff * (yR - lHi1);
                 const float hiL = yL - lHi0, hiR = yR - lHi1;
                 const float loL = AnalogDspFast::fastTanh (lHi0 * bodySat) * invBodySat;
                 const float loR = AnalogDspFast::fastTanh (lHi1 * bodySat) * invBodySat;
-                yL = loL + AnalogDspFast::fastTanh (hiL * (1.0f + pinchAmt) + 0.035f * pinchAmt) / (1.0f + pinchAmt);
-                yR = loR + AnalogDspFast::fastTanh (hiR * (1.0f + pinchAmt) + 0.035f * pinchAmt) / (1.0f + pinchAmt);
+                yL = loL + AnalogDspFast::fastTanh (hiL * (1.0f + pinchAmt) + 0.032f * pinchAmt) / (1.0f + pinchAmt);
+                yR = loR + AnalogDspFast::fastTanh (hiR * (1.0f + pinchAmt) + 0.032f * pinchAmt) / (1.0f + pinchAmt);
 
-                // Crackle sutil y musical + piso de surco con compuerta reactiva (0.0f en silencio -> Auto-Sleep OK!)
                 if (crackleAmt > 0.001f && activeGate > 0.001f)
                 {
                     if (nextRand01() < crackleRate)
@@ -2407,42 +2250,52 @@ public:
             return;
         }
 
-        if (model == 1) // CAR CABIN (SUV)
+        if (model == 1) // CAR CABIN (SUV — encierro real de cabina)
         {
-            const float d1 = 0.0013f * fs, d2 = 0.0029f * fs, d3 = 0.0048f * fs, d4 = 0.0079f * fs;
-            const float satG = 1.06f + drive * 0.58f;
+            const float d1 = 0.0014f * fs, d2 = 0.0028f * fs, d3 = 0.0052f * fs, d4 = 0.0086f * fs;
+            const float satG = 1.09f + drive * 0.62f;
             const float invG = 1.0f / satG;
+            const float sideWidth = stereoMode ? 0.72f : 0.0f;
             float lLow0 = lowState[0], lLow1 = lowState[1];
             float lEnv0 = envA[0],     lEnv1 = envA[1];
             float lErL  = erLpState[0], lErR = erLpState[1];
 
             for (int i = 0; i < numSamples; ++i)
             {
-                float yL = L[i], yR = R[i];
+                const float mid  = 0.5f * (L[i] + R[i]);
+                const float side = 0.5f * (L[i] - R[i]) * sideWidth;
+                float yL = mid + side, yR = mid - side;
 
                 lLow0 += lowDetCoeff * (yL - lLow0);
                 lLow1 += lowDetCoeff * (yR - lLow1);
                 const float absLo = std::max (std::abs (lLow0), std::abs (lLow1));
                 lEnv0 += ((absLo > lEnv0) ? dynAtkCoeff : dynRelCoeff) * (absLo - lEnv0);
-                const float doorComp = 1.0f / (1.0f + lEnv0 * (0.42f + drive * 0.28f));
+                const float doorComp = 1.0f / (1.0f + lEnv0 * (0.52f + drive * 0.34f));
                 yL = lLow0 * doorComp + (yL - lLow0);
                 yR = lLow1 * doorComp + (yR - lLow1);
 
                 yL = AnalogDspFast::fastTanh (yL * satG) * invG;
                 yR = AnalogDspFast::fastTanh (yR * satG) * invG;
 
+                bufL[wp] = yL;
+                bufR[wp] = yR;
                 if (! phaseSafe)
                 {
-                    bufL[wp] = yL;
-                    bufR[wp] = yR;
-                    const float rawErL = readLin (bufL, wp, d1) * 0.44f + readLin (bufR, wp, d3) * 0.34f + readLin (bufL, wp, d4) * 0.22f;
-                    const float rawErR = readLin (bufR, wp, d2) * 0.44f + readLin (bufL, wp, d3) * 0.34f + readLin (bufR, wp, d4) * 0.22f;
+                    const float rawErL = readLin (bufL, wp, d1) * 0.42f + readLin (bufR, wp, d3) * 0.35f + readLin (bufL, wp, d4) * 0.23f;
+                    const float rawErR = readLin (bufR, wp, d2) * 0.42f + readLin (bufL, wp, d3) * 0.35f + readLin (bufR, wp, d4) * 0.23f;
                     lErL += carLpCoeff * (rawErL - lErL);
                     lErR += carLpCoeff * (rawErR - lErR);
-                    yL += lErL * 0.19f;
-                    yR += lErR * 0.19f;
-                    wp = (wp + 1u) & lMask;
+                    yL += lErL * 0.28f;
+                    yR += lErR * 0.28f;
                 }
+                else
+                {
+                    const float erTap = readLin (bufL, wp, d2) * 0.50f + readLin (bufR, wp, d3) * 0.32f - readLin (bufL, wp, d4) * 0.18f;
+                    lErL += carLpCoeff * (erTap - lErL);
+                    yL += lErL * 0.14f;
+                    yR -= lErL * 0.14f;
+                }
+                wp = (wp + 1u) & lMask;
 
                 L[i] = yL * outTrim;
                 R[i] = yR * outTrim;
@@ -2454,62 +2307,11 @@ public:
             return;
         }
 
-        if (model == 2) // CLUB PA (Line Array + Dual-18 Subs)
-        {
-            const float dFloor = 0.0115f * fs, dWall = 0.0182f * fs;
-            const float hornDrv = 1.10f + drive * 0.68f;
-            const float invHorn = 1.0f / hornDrv;
-            float lSubEnv = envA[0], lHornEnv = envB[0];
-            float lErL = erLpState[0], lErR = erLpState[1];
-
-            for (int i = 0; i < numSamples; ++i)
-            {
-                float loL = 0.0f, midL = 0.0f, hiL = 0.0f;
-                float loR = 0.0f, midR = 0.0f, hiR = 0.0f;
-                club3Band.processSample (0, L[i], loL, midL, hiL);
-                club3Band.processSample (1, R[i], loR, midR, hiR);
-
-                const float subMono = 0.5f * (loL + loR);
-                const float absSub  = std::abs (subMono);
-                lSubEnv += ((absSub > lSubEnv) ? dynAtkCoeff : dynRelCoeff) * (absSub - lSubEnv);
-                const float subOut = AnalogDspFast::fastTanh ((subMono / (1.0f + lSubEnv * 0.60f)) * 1.10f) * 0.93f;
-
-                const float absHi = std::max (std::abs (hiL), std::abs (hiR));
-                lHornEnv += ((absHi > lHornEnv) ? dynAtkCoeff : dynRelCoeff) * (absHi - lHornEnv);
-                const float hComp = 1.0f / (1.0f + lHornEnv * (0.48f + drive * 0.35f));
-                const float hOutL = AnalogDspFast::fastTanh (hiL * hComp * hornDrv) * invHorn;
-                const float hOutR = AnalogDspFast::fastTanh (hiR * hComp * hornDrv) * invHorn;
-
-                float yL = subOut - midL + hOutL;
-                float yR = subOut - midR + hOutR;
-
-                if (! phaseSafe)
-                {
-                    bufL[wp] = yL;
-                    bufR[wp] = yR;
-                    const float rawL = readLin (bufL, wp, dFloor) * 0.55f + readLin (bufR, wp, dWall) * 0.45f;
-                    const float rawR = readLin (bufR, wp, dFloor) * 0.55f + readLin (bufL, wp, dWall) * 0.45f;
-                    lErL += clubLpCoeff * (rawL - lErL);
-                    lErR += clubLpCoeff * (rawR - lErR);
-                    yL += lErL * 0.20f;
-                    yR += lErR * 0.20f;
-                    wp = (wp + 1u) & lMask;
-                }
-
-                L[i] = yL * outTrim;
-                R[i] = yR * outTrim;
-            }
-            envA[0] = lSubEnv; envB[0] = lHornEnv;
-            erLpState[0] = lErL; erLpState[1] = lErR;
-            writePos = wp;
-            return;
-        }
-
-        if (model == 3) // EARBUDS (Semi-Open — graves delgados + in-head ancho, opuesto al Smartphone!)
+        if (model == 2) // EARBUDS
         {
             const float microG = 1.02f + drive * 0.28f;
             const float invMG  = 1.0f / microG;
-            const float sideBoost = stereoMode ? 1.12f : 1.0f; // Exposicion in-head (0 ms, 0 comb!)
+            const float sideBoost = stereoMode ? 1.12f : 1.0f;
             float lLow0 = lowState[0], lLow1 = lowState[1], lEnv = envA[0];
 
             for (int i = 0; i < numSamples; ++i)
@@ -2533,7 +2335,7 @@ public:
             return;
         }
 
-        if (model == 4) // SMARTPHONE SPEAKER (500 Hz - 8.2 kHz, 90% mono, limitador DSP rapido)
+        if (model == 3) // SMARTPHONE SPEAKER
         {
             const float dDesk = 0.0009f * fs;
             const float coilG = 1.18f + drive * 1.15f;
@@ -2547,7 +2349,7 @@ public:
                 if (stereoMode)
                 {
                     const float mid  = 0.5f * (yL + yR);
-                    const float side = 0.5f * (yL - yR) * 0.12f; // 90% mono estrecho de celular
+                    const float side = 0.5f * (yL - yR) * 0.12f;
                     yL = mid + side;
                     yR = mid - side;
                 }
@@ -2586,7 +2388,7 @@ public:
             return;
         }
 
-        if (model == 5) // BOOMBOX / BT SPEAKER (JBL-style: 32% stereo + Dynamic Bass Protection pumping)
+        if (model == 4) // BOOMBOX / BT SPEAKER
         {
             const float satG = 1.08f + drive * 0.58f;
             const float invG = 1.0f / satG;
@@ -2617,7 +2419,7 @@ public:
             return;
         }
 
-        if (model == 6) // VINTAGE RADIO (AM TUBE — Mono puntual, nogal calido, oscuro >3.6 kHz)
+        if (model == 5) // VINTAGE RADIO (AM TUBE)
         {
             const float tubeG = 1.22f + drive * 1.50f;
             const float bias  = 0.082f * (0.35f + drive);
@@ -2652,7 +2454,7 @@ public:
             return;
         }
 
-        // 7: MEGAPHONE (BULLHORN — Mono puntual, hueco, agresivo + resonador metalico en FREE DELAY)
+        // 6: MEGAPHONE (BULLHORN)
         {
             const float dHorn1 = 0.00068f * fs, dHorn2 = 0.00142f * fs;
             const float ampG   = 1.55f + drive * 2.60f;
@@ -2708,7 +2510,7 @@ private:
     float gateAtkCoeff = 0.003f, gateRelCoeff = 0.0002f;
     float lowDetCoeff = 0.02f, hiDetCoeff = 0.35f, dcCoeff = 0.9992f;
     float wowInc = 0.00008f, flutterInc = 0.0005f;
-    float carLpCoeff = 0.45f, clubLpCoeff = 0.35f, phoneLpCoeff = 0.42f;
+    float carLpCoeff = 0.40f, phoneLpCoeff = 0.42f;
     float wowPhase = 0.0f, flutterPhase = 1.1f;
     float gateEnv = 0.0f, cracklePulse = 0.0f, hornFbState = 0.0f;
     std::uint32_t rngState = 0x9E3779B9u;
@@ -2720,7 +2522,6 @@ private:
     StereoBiquad hpf1, hpf2, b1, b2, b3, b4, lpf1, lpf2;
     StereoBiquad phoneHarmBp, crackleBp, amStaticBp;
     LR2SplitStereo vinylMonoSplit, phoneBassSplit;
-    LR2ThreeBandStereo club3Band;
 };
 
 //==============================================================================
