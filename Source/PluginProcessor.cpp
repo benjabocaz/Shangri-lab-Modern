@@ -185,7 +185,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "farShiftMode", "Mics 3+4 Mode", juce::StringArray {
             "Far Room Mics", "MicroShift v3", "Formant Double", "Formant Invert"
-        }, 1));
+        }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("pairSpread", "FX / Pair Wide", 0.0f, 1.5f, 1.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAttack", "Stage Attack (Mics 2-4)", 0.0f, 1.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAirTail", "Room Air / Tail", 0.0f, 1.0f, 0.42f));
@@ -198,11 +198,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "monitorType", "Monitor", juce::StringArray {
-            "Hi-Fi Reference", "NS-10 Nearfield", "Club Sub-Monitor", "Audiophile Hi-End"
+            "Hi-Fi Reference", "NS-10 Nearfield", "Audiophile Hi-End"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "translationModel", "Playback System", juce::StringArray {
-            "Vinyl Player", "Car Cabin (SUV)", "Club PA (Line Array)", "Earbuds / In-Ear",
+            "Vinyl Player", "Car Cabin (SUV)", "Earbuds / In-Ear",
             "Smartphone Speaker", "Boombox / BT Speaker", "Vintage Radio (AM)", "Megaphone (Bullhorn)"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
@@ -210,31 +210,31 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "walls", "Acoustics", juce::StringArray { "Tight / Controlled", "Bright / Open" }, 1));
 
-    // 7 Preamps (4 Modernos + 3 Clasicos de Shangri-La Studios!)
+    // 4 Preamps Modernos (0: EP-1 Glue + Low Rec | 1: EP-1 Glue | 2: Modern Clean | 3: Sub-Harmonic Bass)
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "preampCircuit", "Preamp & Glue", juce::StringArray {
-            "EP-1 Glue + Low Rec", "EP-1 Pure (0ms)", "Modern Clean (SS)", "Hi-Fi Tube",
-            "Neve Class-A", "Pultec 12AX7", "API 2520"
+            "EP-1 Glue + Low Rec", "EP-1 Glue", "Modern Clean", "Sub-Harmonic Bass"
         }, 0));
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("glueDrive", "Glue / Drive", 0.0f, 1.0f, 0.25f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("glueDrive", "Glue / Drive", 0.0f, 1.0f, 0.00f));
 
+    // Default Blank Canvas: 1:CLOSE activo (1.00) + 3/4:FAR sutiles (0.18), 2:ROOM en 0.00
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic1X", "Close Stand X", -1.0f, 1.0f,  0.00f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic1Y", "Close Stand Y",  0.0f, 1.0f,  0.16f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic1Gain", "Close Level", 0.0f, 1.5f,  1.00f));
 
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic2X", "Room / Dim X",  -1.0f, 1.0f,  0.00f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic2Y", "Room / Dim Y",   0.0f, 1.0f,  0.46f));
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic2Gain", "Room / Dim Level", 0.0f, 1.5f, 0.24f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic2Gain", "Room / Dim Level", 0.0f, 1.5f, 0.00f));
 
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic3X", "Shift L / Far L X", -1.0f, 1.0f, -0.52f));
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic3Y", "Shift L / Far L Y",  0.0f, 1.0f,  0.45f));
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic3Gain", "Shift L / Far L Level", 0.0f, 1.5f, 0.24f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic3X", "Shift L / Far L X", -1.0f, 1.0f, -0.58f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic3Y", "Shift L / Far L Y",  0.0f, 1.0f,  0.72f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic3Gain", "Shift L / Far L Level", 0.0f, 1.5f, 0.18f));
 
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4X", "Shift R / Far R X", -1.0f, 1.0f,  0.52f));
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Y", "Shift R / Far R Y",  0.0f, 1.0f,  0.45f));
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Gain", "Shift R / Far R Level", 0.0f, 1.5f, 0.24f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4X", "Shift R / Far R X", -1.0f, 1.0f,  0.58f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Y", "Shift R / Far R Y",  0.0f, 1.0f,  0.72f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Gain", "Shift R / Far R Level", 0.0f, 1.5f, 0.18f));
 
-    p.push_back (std::make_unique<juce::AudioParameterBool> ("chamberOn", "Delay / Chamber Power", true));
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("chamberOn", "Delay / Chamber Power", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("delaySync", "Delay BPM Sync", true));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "chamberType", "Delay / Chamber", juce::StringArray {
@@ -299,7 +299,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShangriLabModernProcessor::c
         "compType", "Comp Model", juce::StringArray {
             "OTT (3-Band Up/Down)", "Multipressor (3-Band)", "Modern VCA (SSL Bus)"
         }, 0));
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("compThresh", "Threshold (dB)", -40.0f, 0.0f, -16.0f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("compThresh", "Threshold (dB)", -40.0f, 0.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("compMix", "Comp Mix", 0.0f, 1.0f, 0.35f));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("compScLink", "SC Stereo Link", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("compScFilter", "SC Low Protect / HPF", false));
@@ -789,18 +789,8 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
                     hostBpm = *bpmOpt;
             if (auto ppqOpt = pos->getPpqPosition())
                 ppqPos = std::max (0.0, *ppqOpt);
-            isPlaying = pos->getIsPlaying();
+            isPlaying = pos->getIsPlaying() || pos->getIsRecording();
         }
-    }
-
-    // Actualizar fase visual del visor GROOVE / PULSE (0..1 sobre 4 tiempos)
-    {
-        const double safeBpm = std::clamp (hostBpm, 55.0, 220.0);
-        if (isPlaying)
-            freePulsePhase = std::fmod (ppqPos, 4.0) * 0.25;
-        else
-            freePulsePhase = std::fmod (freePulsePhase + (safeBpm / (240.0 * currentSampleRate)) * static_cast<double> (numSamples), 1.0);
-        pulseBarPhaseAtomic.store (static_cast<float> (freePulsePhase), std::memory_order_relaxed);
     }
 
     // Actualizar MORPH continuo antes del chequeo de Auto-Sleep para que la barra responda siempre
@@ -823,6 +813,19 @@ void ShangriLabModernProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     {
         isSleeping = false;
         silentSamplesCount = 0;
+    }
+
+    // Visor GROOVE / PULSE solo corre con transporte Play/Rec O senal viva (monitoreo/MIDI); en reposo -> 0% GPU!
+    const bool pulseShouldRun = isPlaying || (maxInAbs > 1.0e-5f) || (! isSleeping);
+    pulseActiveAtomic.store (pulseShouldRun, std::memory_order_relaxed);
+    if (pulseShouldRun)
+    {
+        const double safeBpm = std::clamp (hostBpm, 55.0, 220.0);
+        if (isPlaying)
+            freePulsePhase = std::fmod (ppqPos, 4.0) * 0.25;
+        else
+            freePulsePhase = std::fmod (freePulsePhase + (safeBpm / (240.0 * currentSampleRate)) * static_cast<double> (numSamples), 1.0);
+        pulseBarPhaseAtomic.store (static_cast<float> (freePulsePhase), std::memory_order_relaxed);
     }
 
     if (maxInAbs <= 1.0e-5f && isSleeping)
